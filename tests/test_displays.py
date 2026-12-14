@@ -207,9 +207,10 @@ def test_a_stale_record_for_another_screen_is_not_inherited(switches, monkeypatc
     _profile()  # a primary-display game: no "display" key
 
     assert launcher.run("steam:1", _sleep_cmd(0.2)) == 0
-    # Switched from the PRIMARY's own mode, and back to it - not 1920x1080 from
-    # the leftover record for the other screen.
-    assert switches == [(display.Mode(1280, 720, 165), None),
+    # The other screen is put back first; then the PRIMARY is switched from its own
+    # mode and back to it - not to 1920x1080 from the leftover record.
+    assert switches == [(MODE_OF[SECOND.device], SECOND.device),
+                        (display.Mode(1280, 720, 165), None),
                         (MODE_OF[None], None)]
 
 

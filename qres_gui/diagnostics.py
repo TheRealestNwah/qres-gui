@@ -255,7 +255,9 @@ def _profile_display_rows(cfg: dict, entry: dict) -> list[Row]:
 
     width, height = int(entry.get("width") or 0), int(entry.get("height") or 0)
     refresh = int(entry.get("refresh") or 0)
-    desktop = display.current_mode(device)
+    # As the launcher sees it: after a switch that never came back, that switch's original.
+    leftover = session.leftover_original(device)
+    desktop = display.Mode.from_dict(leftover) if leftover else display.current_mode(device)
     modes = display.list_modes(device)
     target = display.resolve(width, height, refresh, desktop, device)
 
@@ -266,7 +268,8 @@ def _profile_display_rows(cfg: dict, entry: dict) -> list[Row]:
         if refresh and refresh != target.refresh:
             return f"{target} - {refresh} Hz isn't offered at this size, so it'll use {target.refresh} Hz", False
         if target == desktop:
-            return f"{target}, the display's current mode - only the settings below change", True
+            which = "desktop mode an earlier game didn't switch back from" if leftover else "display's current mode"
+            return f"{target}, the {which} - only the settings below change", True
         return f"{target}, from {desktop}", True
 
     def switched_by():
