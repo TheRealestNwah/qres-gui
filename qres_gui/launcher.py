@@ -33,7 +33,7 @@ from logging.handlers import RotatingFileHandler
 
 import psutil
 
-from . import audio, commands, config, display, hdr, history, notify, paths, playnite, putback, scaling, session
+from . import audio, commands, config, display, hdr, history, notify, paths, playnite, putback, scaling, session, watcher
 
 log = logging.getLogger("qres.launcher")
 
@@ -726,20 +726,16 @@ def _still_ours(pid: int, token: str | None) -> dict | None:
 
 
 class _GameWatch:
-    """Recognises a game's processes by its install folder and watched exe names."""
-
-    MAX_DEPTH = 6
+    """Recognises a game's processes by its install folder and watched exe names,
+    by the same rules as QRes GUI's watcher: helpers aren't the game."""
 
     def __init__(self, data: dict):
         folder = str(data.get("install_dir") or "")
-        self.folder = os.path.normcase(os.path.normpath(folder)) if folder and os.path.isdir(folder) else ""
+        # A game in a shallow folder (D:\\MyGame) still counts; a whole library never does.
+        usable = os.path.isdir(folder) and not watcher.broad_folder(folder)
+        self.folder = os.path.normcase(os.path.normpath(folder)) if usable else ""
         self.watch = {str(w).lower() for w in data.get("watch") or [] if w}
-        self.folder_exes: set[str] = set()
-        if self.folder:
-            for dirpath, dirnames, filenames in os.walk(folder):
-                if os.path.relpath(dirpath, folder).count(os.sep) + 1 >= self.MAX_DEPTH:
-                    dirnames[:] = []
-                self.folder_exes.update(f.lower() for f in filenames if f.lower().endswith(".exe"))
+        self.folder_exes = watcher.game_exes(folder) if self.folder else set()
 
     def running(self) -> bool:
         for pid, _, name in _snapshot():
@@ -747,10 +743,10 @@ class _GameWatch:
                 return True
             if name in self.folder_exes:
                 try:
-                    exe = os.path.normcase(psutil.Process(pid).exe())
+                    exe = psutil.Process(pid).exe()
                 except psutil.Error:
                     continue
-                if exe.startswith(self.folder + os.sep):
+                if watcher.is_game_exe(self.folder, name, exe):
                     return True
         return False
 

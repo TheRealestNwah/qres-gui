@@ -46,6 +46,21 @@ def test_only_a_specific_folder_identifies_a_game(tmp_path):
     assert not watcher.usable_folder(str(common))                            # a whole library
 
 
+@pytest.mark.parametrize("folder, exe, running", [
+    ("Games/MyGame", "Game.exe", True),
+    ("Games/MyGame", "UnityCrashHandler64.exe", False),
+    ("Games/MyGame", "_CommonRedist/vc_redist.x64.exe", False),
+    ("SteamLibrary/steamapps/common", "Other/other.exe", False),
+])
+def test_the_guard_ignores_helpers_and_whole_libraries(tmp_path, monkeypatch, folder, exe, running):
+    path = tmp_path / folder / exe
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"")
+    monkeypatch.setattr(launcher, "_snapshot", lambda: [(4242, 1, path.name.lower())])
+    monkeypatch.setattr(launcher.psutil, "Process", lambda pid: type("P", (), {"exe": lambda self: str(path)})())
+    assert launcher._GameWatch({"install_dir": str(tmp_path / folder)}).running() is running
+
+
 def test_targets_list_the_games_exes_but_not_its_helpers(tmp_path):
     folder = game_folder(tmp_path)
     [target] = watcher.build_targets([("steam:1", str(folder), ["Game-Win64-Shipping.exe"])])

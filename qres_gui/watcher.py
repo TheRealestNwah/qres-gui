@@ -48,19 +48,39 @@ def is_helper(name: str, path: str = "") -> bool:
     return bool(parts & _NOT_GAME_FOLDERS)
 
 
+def broad_folder(folder: str) -> bool:
+    """A drive, a library or Program Files: far more than one game lives there."""
+    norm = os.path.normcase(os.path.normpath(folder)).rstrip("\\/")
+    broad = {"common", "games", "program files", "program files (x86)", "windowsapps", "xboxgames", "steamlibrary",
+             "epic games", "gog galaxy", "ubisoft game launcher", "ea games", "origin games", "users"}
+    return not os.path.splitdrive(norm)[1] or os.path.basename(norm) in broad
+
+
 def usable_folder(folder: str) -> bool:
-    """A folder specific enough to say "this is the game": not a drive, a library, or Program Files."""
+    """A folder specific enough to say "this is the game" for any process that starts in it."""
     if not folder or not os.path.isdir(folder):
         return False
     norm = os.path.normcase(os.path.normpath(folder)).rstrip("\\/")
-    drive, rest = os.path.splitdrive(norm)
-    depth = len([p for p in re.split(r"[\\/]", rest) if p])
-    if depth < 2:
-        return False
-    tail = norm.rsplit(os.sep, 2)
-    broad = {"common", "games", "program files", "program files (x86)", "windowsapps", "xboxgames", "steamlibrary",
-             "epic games", "gog galaxy", "ubisoft game launcher", "ea games", "origin games", "users"}
-    return tail[-1] not in broad
+    depth = len([p for p in re.split(r"[\\/]", os.path.splitdrive(norm)[1]) if p])
+    return depth >= 2 and not broad_folder(norm)
+
+
+def game_exes(folder: str) -> set[str]:
+    """Lower-case names of the exes under `folder` that could be the game."""
+    exes: set[str] = set()
+    for dirpath, dirnames, filenames in os.walk(folder):
+        if os.path.relpath(dirpath, folder).count(os.sep) + 1 >= MAX_DEPTH:
+            dirnames[:] = []
+        dirnames[:] = [d for d in dirnames if d.lower() not in _NOT_GAME_FOLDERS]
+        exes.update(f.lower() for f in filenames if f.lower().endswith(".exe") and not is_helper(f))
+    return exes
+
+
+def is_game_exe(folder: str, name: str, path: str) -> bool:
+    """Whether the process `name` running from `path` is the game installed in `folder` (normcase'd)."""
+    path = os.path.normcase(path)
+    # Only the part inside the game folder says whether it's a helper.
+    return path.startswith(folder + os.sep) and not is_helper(name, path[len(folder) + 1:])
 
 
 @dataclass
@@ -83,11 +103,7 @@ def build_targets(games: list[tuple[str, str, list[str]]]) -> list[Target]:
         target = Target(game_id, "", names)
         if usable_folder(folder):
             target.folder = os.path.normcase(os.path.normpath(folder))
-            for dirpath, dirnames, filenames in os.walk(folder):
-                if os.path.relpath(dirpath, folder).count(os.sep) + 1 >= MAX_DEPTH:
-                    dirnames[:] = []
-                dirnames[:] = [d for d in dirnames if d.lower() not in _NOT_GAME_FOLDERS]
-                target.exes.update(f.lower() for f in filenames if f.lower().endswith(".exe") and not is_helper(f))
+            target.exes = game_exes(folder)
         if target.folder or target.watch:
             targets.append(target)
     return targets
@@ -124,7 +140,7 @@ class Watcher:
                         exe = psutil.Process(pid).exe()
                     except psutil.Error:
                         continue
-                    if os.path.normcase(exe).startswith(target.folder + os.sep) and not is_helper(name, exe):
+                    if is_game_exe(target.folder, name, exe):
                         hits[target.game_id] = pid
         for game_id, pid in hits.items():
             log.info("%s started outside QRes (pid %d)", game_id, pid)
