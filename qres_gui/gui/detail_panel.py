@@ -583,7 +583,8 @@ class DetailPanel(QScrollArea):
         entry = self._entry()
         entry["launch"] = {"type": "exe", "path": exe, "args": self.manual_args.text().strip(),
                            "cwd": os.path.dirname(exe)}
-        self.game.launch, self.game.exe = entry["launch"], exe
+        entry["install_dir"] = os.path.dirname(exe)   # engine detection and the watcher look here
+        self.game.launch, self.game.exe, self.game.install_dir = entry["launch"], exe, entry["install_dir"]
         self._changed()
 
     def _browse_manual_exe(self) -> None:

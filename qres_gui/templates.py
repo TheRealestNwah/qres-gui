@@ -19,14 +19,12 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-from . import audio, display, scaling
+from . import audio, display, profiles, scaling
 
-FIELDS = ("display", "width", "height", "refresh", "hdr", "scaling", "audio_device", "quick_restore",
-          "commands")
+FIELDS = profiles.TEMPLATE_FIELDS
 
 # What a profile without the field means; the same as what the game panel shows for it.
-_UNSET = {"display": "", "refresh": 0, "hdr": None, "scaling": None, "audio_device": None,
-          "quick_restore": False}
+_UNSET = {key: profiles.UNSET[key] for key in FIELDS if key in profiles.UNSET and key != "commands"}
 _WHEN = ("before", "after")
 
 
@@ -57,22 +55,16 @@ def clean(saved) -> dict | None:
     """
     if not isinstance(saved, dict) or not isinstance(saved.get("name"), str) or not saved["name"].strip():
         return None
-    try:
-        width, height = int(saved["width"]), int(saved["height"])
-        refresh = int(saved.get("refresh") or 0)
-    except (KeyError, TypeError, ValueError):
+    entry = profiles.drop_invalid(saved)
+    if not profiles.has_size(entry) or ("refresh" in saved and "refresh" not in entry and saved["refresh"]):
         return None
-    if width <= 0 or height <= 0 or refresh < 0:
-        return None
-    hdr = saved.get("hdr")
     return {
         "name": saved["name"].strip(),
-        "display": saved["display"] if isinstance(saved.get("display"), str) else "",
-        "width": width, "height": height, "refresh": refresh,
-        "hdr": hdr if isinstance(hdr, bool) else None,
-        "scaling": saved["scaling"] if saved.get("scaling") in scaling.CHOICES else None,
-        "audio_device": saved["audio_device"] if isinstance(saved.get("audio_device"), str)
-        and saved["audio_device"] else None,
+        "display": entry.get("display", ""),
+        "width": entry["width"], "height": entry["height"], "refresh": entry.get("refresh", 0),
+        "hdr": entry.get("hdr"),
+        "scaling": entry.get("scaling") or None,
+        "audio_device": entry.get("audio_device") or None,
         "quick_restore": bool(saved.get("quick_restore")),
         "commands": _commands(saved.get("commands")),
     }

@@ -17,6 +17,8 @@ by a store-qualified id such as "steam:620" or "gog:1453375253":
 "launch" is a copy of what the store reports and is refreshed on every rescan,
 so anything the user types goes in "extra_args" instead - except for manual
 games, which have no store to copy from and own "launch" outright.
+
+What each field may hold, and which travel, is profiles.py's business.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ import json
 import os
 from copy import deepcopy
 
-from . import engines, paths
+from . import engines, paths, profiles
 
 DEFAULTS: dict = {
     "qres_path": "",
@@ -75,7 +77,7 @@ def load() -> dict:
         os.replace(path, path.with_suffix(".corrupt.json"))
         return cfg
     cfg.update(data)
-    return cfg
+    return profiles.repair(cfg)
 
 
 def extra_args(entry: dict) -> str:
