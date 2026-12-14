@@ -15,6 +15,12 @@ it has been proven on real hardware.
   - The quick-switch and Test dialogs say when they couldn't switch back (#67).
   - Running restore by hand during a game no longer runs its "after" commands
     twice (#68).
+- **Broken or hand-edited profiles** can no longer stop the window from opening:
+  anything without a usable size is skipped or given the default one
+  ([#63](https://github.com/TheRealestNwah/qres-gui/issues/63)).
+- Restoring a backup with several unnamed presets no longer reports changes
+  when nothing changed (#64).
+- Pointing a hand-added game at another program now updates its folder too (#71).
 
 ## 1.11.0 — 2026-12-13
 

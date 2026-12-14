@@ -30,7 +30,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import __version__, display
+from . import __version__, display, profiles
 
 FORMAT = 1
 KIND = "qres-gui-profiles"
@@ -45,11 +45,8 @@ PORTABLE_SETTINGS = (
     "commands",       # listed verbatim in the import preview; see Summary.commands
 )
 
-# A game profile's portable half. "launch" rides along for manual games only,
-# which own it - a store game's copy is rewritten by the next rescan.
-PORTABLE_GAME = ("name", "store", "enabled", "width", "height", "refresh", "hdr", "scaling", "audio_device",
-                 "watch", "extra_args", "quick_restore", "engine_args", "commands")
-PORTABLE_PRESET = ("name", "width", "height", "refresh", "scaling", "hotkey")
+PORTABLE_GAME = profiles.PORTABLE_GAME
+PORTABLE_PRESET = profiles.PORTABLE_PRESET
 
 # The fields the first exports carried, before they said which ones they carry.
 # A restore only clears a field the file could have held: an older backup that
@@ -247,14 +244,7 @@ def _clean_game(saved: dict) -> dict | None:
     """A profile's fields, keeping only what's the right shape."""
     if not isinstance(saved, dict):
         return None
-    entry = {key: saved[key] for key in PORTABLE_GAME if key in saved}
-    if not isinstance(entry.get("watch", []), list):
-        entry.pop("watch")
-    if not isinstance(entry.get("engine_args", {}), dict):
-        entry.pop("engine_args")
-    commands = entry.get("commands", {})
-    if not isinstance(commands, dict) or not all(isinstance(v, str) for v in commands.values()):
-        entry.pop("commands")
+    entry = profiles.drop_invalid({key: saved[key] for key in PORTABLE_GAME if key in saved})
     if saved.get("store") == "manual" and isinstance(saved.get("launch"), dict):
         entry["launch"] = saved["launch"]
     return entry
@@ -296,7 +286,7 @@ def merge(cfg: dict, data: dict, *, games: bool = True, presets: bool = True,
                 if not _same_profile(existing, before):
                     summary.games_updated += 1
             else:
-                cfg["games"][game_id] = entry
+                entry = cfg["games"][game_id] = profiles.complete_game(entry, cfg.get("default_target"))
                 if entry.get("store") == "manual":
                     summary.manual_games.append(label)
                 summary.games_added += 1
@@ -310,9 +300,10 @@ def merge(cfg: dict, data: dict, *, games: bool = True, presets: bool = True,
         taken = {p.get("hotkey") for p in cfg["presets"] if isinstance(p, dict) and p.get("hotkey")}
         taken.add(cfg.get("restore_hotkey") or None)
         for saved in (data.get("presets") or []):
-            if not isinstance(saved, dict):
+            preset = profiles.clean_preset(saved)
+            if preset is None:
                 continue
-            preset = {key: saved[key] for key in PORTABLE_PRESET if key in saved}
+            preset = {key: preset[key] for key in PORTABLE_PRESET if key in preset}
             if (preset.get("name"), preset.get("width"), preset.get("height"),
                     preset.get("refresh")) in have:
                 continue    # same preset already here; don't make a second one
@@ -356,14 +347,8 @@ def restore(cfg: dict, data: dict, *, games: bool = True, presets: bool = True,
     return summary
 
 
-# What a profile means when it doesn't mention these: an older profile has no
-# key where a restored one has the empty value, and that's the same choice.
-_PROFILE_DEFAULTS = {"display": "", "hdr": None, "scaling": None, "audio_device": None, "extra_args": "", "quick_restore": False, "watch": [],
-                     "engine_args": {}, "commands": {}}
-
-
 def _same_profile(a: dict, b: dict) -> bool:
-    return {**_PROFILE_DEFAULTS, **a} == {**_PROFILE_DEFAULTS, **b}
+    return {**profiles.UNSET, **a} == {**profiles.UNSET, **b}
 
 
 def _note_commands(summary: Summary, label: str, old, new) -> None:
@@ -402,7 +387,7 @@ def _restore_games(cfg: dict, data: dict, summary: Summary) -> None:
     wanted = {gid: entry for gid, saved in (data.get("games") or {}).items()
               if (entry := _clean_game(saved)) is not None}
     # Clearable: what the file speaks for, less what names the game.
-    clearable = _game_fields(data) - {"name", "store"}
+    clearable = _game_fields(data) - {"name", "store", "width", "height"}
 
     for game_id in [gid for gid in games if gid not in wanted]:
         entry = games.pop(game_id)
@@ -417,7 +402,7 @@ def _restore_games(cfg: dict, data: dict, summary: Summary) -> None:
         _note_commands(summary, label, existing.get("commands") if isinstance(existing, dict) else None,
                        entry.get("commands"))
         if not isinstance(existing, dict):
-            games[game_id] = entry
+            entry = games[game_id] = profiles.complete_game(entry, cfg.get("default_target"))
             if entry.get("store") == "manual":
                 summary.manual_games.append(label)
             summary.games_added += 1
@@ -438,9 +423,10 @@ def _restore_presets(cfg: dict, data: dict, summary: Summary) -> None:
     taken = {cfg.get("restore_hotkey") or None}
     restored = []
     for saved in (data.get("presets") or []):
-        if not isinstance(saved, dict):
+        preset = profiles.clean_preset(saved)
+        if preset is None:
             continue
-        preset = {key: saved[key] for key in PORTABLE_PRESET if key in saved}
+        preset = {key: preset[key] for key in PORTABLE_PRESET if key in preset}
         if preset.get("hotkey") and preset["hotkey"] in taken:
             summary.hotkeys_dropped.append(preset.get("name") or "a preset")
             preset["hotkey"] = ""
@@ -450,14 +436,28 @@ def _restore_presets(cfg: dict, data: dict, summary: Summary) -> None:
         restored.append(preset)
 
     current = [p for p in (cfg.get("presets") or []) if isinstance(p, dict)]
-    by_name = {p.get("name"): p for p in current}
-    restored_names = {p.get("name") for p in restored}
+    _count_preset_changes(current, restored, summary)
+    cfg["presets"] = restored
+
+
+def _count_preset_changes(current: list[dict], restored: list[dict], summary: Summary) -> None:
+    """Say how `restored` differs from `current`, pairing identical presets before edited ones."""
+    def filled(preset: dict) -> dict:
+        return {"name": "", "refresh": 0, "display": "", "hotkey": "", "scaling": "", **preset}
+
+    left = list(current)
+    unmatched = []
     for preset in restored:
-        old = by_name.get(preset.get("name"))
+        old = next((p for p in left if filled(p) == filled(preset)), None)
+        if old is None:
+            unmatched.append(preset)
+        else:
+            left.remove(old)
+    for preset in unmatched:
+        old = next((p for p in left if profiles.preset_key(p) == profiles.preset_key(preset)), None)
         if old is None:
             summary.presets_added += 1
-        elif {"display": "", "hotkey": "", "scaling": "", **old} != {"hotkey": "", "scaling": "", **preset}:
+        else:
+            left.remove(old)
             summary.presets_updated += 1
-    summary.presets_removed.extend(p.get("name") or "a preset" for p in current
-                                   if p.get("name") not in restored_names)
-    cfg["presets"] = restored
+    summary.presets_removed.extend(p.get("name") or "a preset" for p in left)

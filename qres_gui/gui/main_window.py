@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import (__version__, autostart, commands, config, diagnostics, display, history, hooks, notify,
-                paths, played, playnite, putback, scaling, session, shortcuts, templates, updates, watcher)
+                paths, played, playnite, profiles, putback, scaling, session, shortcuts, templates, updates, watcher)
 from ..stores import STORE_LABELS, Game, SteamClient, detect_all, steam
 from . import theme
 from .detail_panel import DetailPanel
@@ -691,14 +691,10 @@ class MainWindow(QMainWindow):
         return entry
 
     def default_entry(self, game: Game) -> dict:
-        target = self.cfg["default_target"]
-        return {
-            "name": game.name, "store": game.store, "enabled": False,
-            "width": target["width"], "height": target["height"], "refresh": target.get("refresh", 0),
-            "watch": [Path(game.exe).name] if game.needs_watch and game.exe else [],
-            "launch": game.launch,
-            "install_dir": game.install_dir,
-        }
+        return profiles.new_game(
+            self.cfg["default_target"], game.name, game.store, enabled=False,
+            watch=[Path(game.exe).name] if game.needs_watch and game.exe else [],
+            launch=game.launch, install_dir=game.install_dir)
 
     def save(self) -> None:
         self._save_timer.start()
@@ -1241,13 +1237,10 @@ class MainWindow(QMainWindow):
             return
         name, exe, args = dialog.values()
         game_id = self._manual_id(name)
-        target = self.cfg["default_target"]
-        self.cfg["games"][game_id] = {
-            "name": name, "store": "manual", "enabled": True,
-            "width": target["width"], "height": target["height"], "refresh": target.get("refresh", 0),
-            "watch": [], "launch": {"type": "exe", "path": exe, "args": args, "cwd": os.path.dirname(exe)},
-            "install_dir": os.path.dirname(exe),
-        }
+        self.cfg["games"][game_id] = profiles.new_game(
+            self.cfg["default_target"], name, "manual", enabled=True, watch=[],
+            launch={"type": "exe", "path": exe, "args": args, "cwd": os.path.dirname(exe)},
+            install_dir=os.path.dirname(exe))
         self._save_now()
         self.rescan()
         if game_id in self.items:

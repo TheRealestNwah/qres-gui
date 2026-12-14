@@ -423,3 +423,23 @@ def test_a_file_without_a_games_section_doesnt_wipe_every_profile(two_screens, c
     summary = transfer.restore(cfg, data)
     assert set(cfg["games"]) == {"steam:620", "manual:1"} and len(cfg["presets"]) == 1
     assert not summary.games_removed and not summary.presets_removed
+
+
+def test_an_import_without_a_size_cant_break_the_config(two_screens, cfg, tmp_path):
+    data = transfer.read_export(transfer.write_export(cfg, tmp_path / "out.json"))
+    data["presets"] = [{"name": "No size"}, {"name": "Bad", "width": "wide", "height": 1080}]
+    for saved in data["games"].values():
+        del saved["width"]
+    target = {}
+    transfer.merge(target, data)
+    assert target["presets"] == []
+    assert all(e["width"] and e["height"] and not e["enabled"] for e in target["games"].values())
+
+
+def test_restoring_unnamed_presets_again_changes_nothing(two_screens, cfg, tmp_path):
+    cfg["presets"] = [{"name": "", "width": 1920, "height": 1080, "refresh": 0},
+                      {"name": "", "width": 1280, "height": 800, "refresh": 0}]
+    data = transfer.read_export(transfer.write_export(cfg, tmp_path / "out.json"))
+    summary = transfer.restore(cfg, data)
+    assert (summary.presets_added, summary.presets_updated, summary.presets_removed) == (0, 0, [])
+
