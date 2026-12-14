@@ -49,7 +49,7 @@ PORTABLE_SETTINGS = (
 # which own it - a store game's copy is rewritten by the next rescan.
 PORTABLE_GAME = ("name", "store", "enabled", "width", "height", "refresh", "hdr", "scaling", "audio_device",
                  "watch", "extra_args", "quick_restore", "engine_args", "commands")
-PORTABLE_PRESET = ("name", "width", "height", "refresh", "hotkey")
+PORTABLE_PRESET = ("name", "width", "height", "refresh", "scaling", "hotkey")
 
 # The fields the first exports carried, before they said which ones they carry.
 # A restore only clears a field the file could have held: an older backup that
@@ -456,7 +456,7 @@ def _restore_presets(cfg: dict, data: dict, summary: Summary) -> None:
         old = by_name.get(preset.get("name"))
         if old is None:
             summary.presets_added += 1
-        elif {"display": "", "hotkey": "", **old} != {"hotkey": "", **preset}:
+        elif {"display": "", "hotkey": "", "scaling": "", **old} != {"hotkey": "", "scaling": "", **preset}:
             summary.presets_updated += 1
     summary.presets_removed.extend(p.get("name") or "a preset" for p in current
                                    if p.get("name") not in restored_names)

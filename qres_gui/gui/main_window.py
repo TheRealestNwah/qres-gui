@@ -26,7 +26,7 @@ from .dialogs import (AddGameDialog, DiagnosticsDialog, HistoryDialog, PlayniteD
                       TransferDialog)
 from .guide import GettingStarted
 from .hotkeys import HotkeyManager
-from .presets import ApplyResolutionDialog, PresetsDialog, preset_device, preset_label, preset_name
+from .presets import ApplyResolutionDialog, PresetsDialog, preset_device, preset_label, preset_name, preset_scaling
 from .templates_dialog import ApplyToGamesDialog, TemplatesDialog
 from .tray import Tray
 
@@ -358,11 +358,12 @@ class MainWindow(QMainWindow):
             return
         target = display.resolve(int(preset["width"]), int(preset["height"]),
                                  int(preset.get("refresh") or 0), desktop, screen)
-        self.apply_resolution(target, screen)
+        self.apply_resolution(target, screen, preset_scaling(preset))
 
-    def apply_resolution(self, target: display.Mode, device: str | None = None) -> None:
+    def apply_resolution(self, target: display.Mode, device: str | None = None,
+                         scaling_mode: int | None = None) -> None:
         ApplyResolutionDialog(self, target, display.find_qres(self.cfg.get("qres_path")),
-                              bool(self.cfg.get("temporary", True)), device=device).exec()
+                              bool(self.cfg.get("temporary", True)), device=device, scaling=scaling_mode).exec()
         self._refresh_presets()
         self._poll_state()
 
