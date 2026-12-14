@@ -11,7 +11,7 @@ import sys
 import pytest
 
 from helpers import no_guard
-from qres_gui import config, display, hdr, launcher, notify, paths, session
+from qres_gui import audio, config, display, hdr, history, launcher, notify, paths, session
 
 PRIMARY = display.Display(r"\\.\DISPLAY1", "Main Monitor", True)
 SECOND = display.Display(r"\\.\DISPLAY2", "Side Monitor", False)
@@ -101,6 +101,46 @@ def test_a_primary_profile_leaves_the_device_out_of_the_record(switches, monkeyp
                         lambda cmd, extra="": while_running.update(session.read() or {}) or subprocess.Popen(cmd))
     launcher.run("steam:1", _sleep_cmd(0.2))
     assert "device" not in while_running
+
+
+# --- playback device ---------------------------------------------------------
+
+def _playback(monkeypatch, current: str) -> list[str]:
+    """Stand in for Windows' default playback device; returns everything it has been."""
+    seen = [current]
+    monkeypatch.setattr(audio, "default_id", lambda: seen[-1])
+    monkeypatch.setattr(audio, "set_default", seen.append)
+    return seen
+
+
+def test_a_refused_resolution_still_switches_audio_and_isnt_a_restore(monkeypatch, notifications):
+    def refuse(mode, *args, **kwargs):
+        if mode != MODE_OF[None]:
+            raise display.DisplayError("nope")
+        return "already set"
+
+    monkeypatch.setattr(display, "set_mode", refuse)
+    seen = _playback(monkeypatch, "speakers")
+    _profile(audio_device="headset")
+    assert launcher.run("steam:1", _sleep_cmd(0.2)) == 0
+    assert seen == ["speakers", "headset", "speakers"]
+
+    cfg = config.load()
+    del cfg["games"]["steam:1"]["audio_device"]
+    config.save(cfg)
+    assert launcher.run("steam:1", _sleep_cmd(0.2)) == 0
+    assert history.load()[-1]["restore"] == history.UNCHANGED
+    assert session.read() is None
+
+
+def test_the_desktop_playback_device_survives_a_leftover_from_another_display(switches, monkeypatch):
+    seen = _playback(monkeypatch, "headset")   # left on the crashed game's device
+    session.write(MODE_OF[SECOND.device].to_dict(), "steam:9", device=SECOND.device, original_audio="speakers")
+    stale = {**session.read(), "create_time": 0.0}
+    paths.session_path().write_text(json.dumps(stale), encoding="utf-8")
+    _profile(audio_device="headset")
+    assert launcher.run("steam:1", _sleep_cmd(0.2)) == 0
+    assert seen[-1] == "speakers"
 
 
 # --- a display that isn't there ---------------------------------------------
