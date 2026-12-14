@@ -4,7 +4,7 @@ All notable changes to QRes GUI. Versions before 1.0 were marked as
 pre-releases on GitHub, as is any later version that ships for testing before
 it has been proven on real hardware.
 
-## 1.11.0 — unreleased
+## 1.11.0 — 2026-12-13
 
 ### Added
 - **Scaling for resolution presets** ([#57](https://github.com/TheRealestNwah/qres-gui/issues/57)). A preset can now keep the aspect
