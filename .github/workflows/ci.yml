@@ -62,7 +62,7 @@ jobs:
         run: ./package.ps1 -Python python -Installer
 
       # The installer on a clean machine: installs silently, registers in
-      # Settings > Apps the way winget expects, and says "in use" (exit 2)
+      # Settings > Apps, and says "in use" (exit 2)
       # rather than failing blindly while QRes GUI runs.
       - name: Try the installer
         shell: pwsh

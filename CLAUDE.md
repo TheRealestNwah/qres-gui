@@ -19,7 +19,7 @@ CI (`windows-latest`, job `test-and-build`) runs pytest, builds the zip and inst
 ## Layout
 
 - `qres_gui/` — `display.py` (mode enumeration and switching), `launcher.py` (`run` / `restore` / `remove-hooks` / `guard`), `profiles.py` (profile and preset fields and validation), `putback.py` (the one way a switch is undone), `hooks.py` (Steam launch options and shortcuts), `playnite.py`, `notify.py`, `vdf.py` (round-trips Steam files byte for byte), `stores/` (per-store detection), `gui/` (PySide6 UI).
-- `tests/` — pytest suite. `tools/` — icon, screenshot, release-notes and winget-manifest scripts. `winget/` — manifests. `installer/` — Inno Setup files.
+- `tests/` — pytest suite. `tools/` — icon, screenshot and release-notes scripts. `installer/` — Inno Setup files.
 - Logs: `%APPDATA%\QResGUI\launcher.log`.
 
 ## Gotchas

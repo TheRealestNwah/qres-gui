@@ -46,7 +46,7 @@ if (-not (Test-Path (Join-Path $source "QResLauncher.exe"))) {
 $running = Get-Process QResGUI, QResLauncher -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -and $_.Path.StartsWith($dest, [StringComparison]::OrdinalIgnoreCase) }
 if ($running) {
-    # Exit code 2 rather than a thrown error, so setup.exe (and winget, through it) can tell this apart.
+    # Exit code 2 rather than a thrown error, so setup.exe can tell this apart.
     Write-Host "QRes GUI, or a game started through it, is running. Close it and run the installer again."
     exit 2
 }

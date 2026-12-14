@@ -3,7 +3,7 @@
 # without Python. -Python is passed on to build.ps1.
 #
 # -Installer also builds release\QResGUI-<version>-setup.exe from the same files
-# with Inno Setup (installer\QResGUI.iss), which winget installs.
+# with Inno Setup (installer\QResGUI.iss).
 param([switch]$SkipBuild, [string]$Python, [switch]$Installer)
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot

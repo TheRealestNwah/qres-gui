@@ -1,5 +1,5 @@
-; QRes GUI setup: release\QResGUI-<version>-setup.exe, for winget and anyone who
-; prefers an installer to a zip.
+; QRes GUI setup: release\QResGUI-<version>-setup.exe, for anyone who prefers an
+; installer to a zip.
 ;
 ; It installs exactly the way install.cmd does - it unpacks the release to a
 ; temporary folder and runs that release's install.ps1 - so there is one install
@@ -10,7 +10,7 @@
 ; Built by package.ps1 -Installer once the release folder is staged:
 ;   ISCC /DAppVersion=1.9.0 /DStage=..\release\QResGUI-1.9.0-win64 installer\QResGUI.iss
 ;
-; Exit codes, for winget's manifest: 0 installed; 2 QRes GUI or a game started
+; Exit codes: 0 installed; 2 QRes GUI or a game started
 ; through it is running; 1 anything else.
 
 #ifndef AppVersion
