@@ -246,6 +246,14 @@ def test_presets_are_not_duplicated_on_a_second_import(two_screens, cfg, tmp_pat
     assert len(target["presets"]) == 1
 
 
+def test_a_presets_scaling_travels_with_it(two_screens, cfg, tmp_path):
+    cfg["presets"][0]["scaling"] = "aspect"
+    data = transfer.read_export(transfer.write_export(cfg, tmp_path / "out.json"))
+    target = {}
+    transfer.merge(target, data)
+    assert target["presets"][0]["scaling"] == "aspect"
+
+
 def test_an_imported_preset_gives_way_on_a_shortcut_already_in_use(two_screens, cfg, tmp_path):
     """Two presets on one shortcut means one silently never fires."""
     data = transfer.read_export(transfer.write_export(cfg, tmp_path / "out.json"))

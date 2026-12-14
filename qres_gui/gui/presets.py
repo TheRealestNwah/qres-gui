@@ -1,7 +1,8 @@
 """Quick resolution switching: apply a mode with a keep/revert safety prompt,
 and manage saved presets. Presets are
-{"name", "width", "height", "refresh", "display", "hotkey"} - refresh 0 means
-"same as desktop", and display "" means whichever screen is primary.
+{"name", "width", "height", "refresh", "display", "scaling", "hotkey"} - refresh
+0 means "same as desktop", display "" means whichever screen is primary, and
+scaling "" (or missing) leaves the display's scaling mode alone.
 
 The preset carries the display rather than the strip or the dialog choosing
 one, because a global hotkey fires with no UI context: the only place its
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import display
+from .. import scaling as scaling_mod
 from . import theme
 
 REVERT_SECONDS = 15
@@ -35,6 +37,11 @@ def preset_device(preset: dict) -> str | None:
     return (preset.get("display") or "") or None
 
 
+def preset_scaling(preset: dict) -> int | None:
+    """The scaling mode a preset asks for, or None to leave it alone."""
+    return scaling_mod.CHOICES.get(str(preset.get("scaling") or ""))
+
+
 def preset_name(preset: dict) -> str:
     return str(preset.get("name") or "").strip() or preset_label(preset)
 
@@ -48,13 +55,17 @@ class ApplyResolutionDialog(QDialog):
     """
 
     def __init__(self, parent, target: display.Mode, qres: str | None, temporary: bool,
-                 seconds: int = REVERT_SECONDS, device: str | None = None):
+                 seconds: int = REVERT_SECONDS, device: str | None = None, scaling: int | None = None):
         super().__init__(parent)
         self.setWindowTitle("Switch resolution")
         self.setMinimumWidth(440)
         self.target, self.qres, self.temporary = target, qres, temporary
         self.device = device
         self.original = display.current_mode(device)
+        # Read before switching: a new mode can bring back the display's own scaling.
+        self.scaling = scaling
+        self.original_scaling = scaling_mod.current(device) if scaling is not None else None
+        self.scaled = False
         self.remaining = seconds
         self.switched = False
         self.kept = False
@@ -86,24 +97,46 @@ class ApplyResolutionDialog(QDialog):
         self.close_btn.setVisible(failed)
 
     def _switch(self) -> None:
-        if self.target == self.original:
+        wants_scaling = self.scaling is not None and self.scaling != self.original_scaling
+        if self.target == self.original and not wants_scaling:
             self.message.setText(f"The display is already at {self.target}.")
             self.countdown.setText("")
             self._show_buttons(applying=False, failed=True)
             return
+        how, problem = "", ""
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            how = display.set_mode(self.target, self.qres, self.temporary, self.device)
+            if self.target != self.original:
+                how = display.set_mode(self.target, self.qres, self.temporary, self.device)
+                self.switched = True
+            if self.scaling is not None:
+                problem = self._apply_scaling()
         except display.DisplayError as exc:
             self._failed(exc)
             return
         finally:
             QApplication.restoreOverrideCursor()
-        self.switched = True
-        self.message.setText(f"Now at {self.target}  (via {how}).  Keep it?")
+        if not self.switched and not self.scaled:      # only the scaling was to change, and it didn't
+            self.message.setText(f"The display is already at {self.target}.")
+            theme.set_state(self.countdown, "warn", problem)
+            self._show_buttons(applying=False, failed=True)
+            return
+        via = f"  (via {how})" if how else ""
+        note = f"  {problem}" if problem else ""
+        self.message.setText(f"Now at {self.target}{via}.{note}  Keep it?")
         self._show_buttons(applying=False)
         self._update_countdown()
         self.timer.start()
+
+    def _apply_scaling(self) -> str:
+        """Set the preset's scaling mode; returns why it couldn't, or ""."""
+        if self.original_scaling is None:
+            return "Scaling not changed: Windows didn't report the current mode."
+        try:
+            self.scaled = scaling_mod.set_mode(self.scaling, self.device)
+        except scaling_mod.ScalingError as exc:
+            return f"Scaling not changed: {exc}"
+        return ""
 
     def _failed(self, exc: Exception) -> None:
         text = str(exc)
@@ -131,14 +164,18 @@ class ApplyResolutionDialog(QDialog):
 
     def done(self, result: int) -> None:
         self.timer.stop()
-        if self.switched and not self.kept:
+        if (self.switched or self.scaled) and not self.kept:
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
             try:
-                display.set_mode(self.original, self.qres, self.temporary, self.device)
-            except display.DisplayError:
-                pass  # the main window's Restore button covers this
+                if self.switched:
+                    display.set_mode(self.original, self.qres, self.temporary, self.device)
+                if self.original_scaling is not None:
+                    scaling_mod.set_mode(self.original_scaling, self.device)
+            except (display.DisplayError, scaling_mod.ScalingError):
+                pass  # the main window's Restore button covers the resolution
             finally:
                 QApplication.restoreOverrideCursor()
+            self.switched = self.scaled = False
         super().done(result)
 
 
@@ -172,6 +209,12 @@ class PresetEditor(QDialog):
         self.height.setValue(int((preset or {}).get("height") or current.height))
         self.refresh = QComboBox()
         self.name.setText(str((preset or {}).get("name") or ""))
+        self.scaling = QComboBox()
+        self.scaling.setToolTip("How a resolution smaller than the display fills it. Your graphics driver\n"
+                                "decides whether to follow it, so turn GPU scaling on in its control panel.")
+        for label, key in scaling_mod.LABELS:
+            self.scaling.addItem(label, key)
+        self.scaling.setCurrentIndex(max(self.scaling.findData((preset or {}).get("scaling") or ""), 0))
         self.hotkey = QKeySequenceEdit()
         self.hotkey.setMaximumSequenceLength(1)
         if (preset or {}).get("hotkey"):
@@ -192,6 +235,7 @@ class PresetEditor(QDialog):
         form.addRow("Display", self.screen)
         form.addRow("Resolution", size_row)
         form.addRow("Refresh rate", self.refresh)
+        form.addRow("Scaling", self.scaling)
         form.addRow("Hotkey", hotkey_row)
         form.addRow("", self.status)
 
@@ -260,7 +304,7 @@ class PresetEditor(QDialog):
     def preset(self) -> dict:
         return {"name": self.name.text().strip(), "width": self.width.value(), "height": self.height.value(),
                 "refresh": int(self.refresh.currentData() or 0), "display": self.screen.currentData() or "",
-                "hotkey": self.hotkey.keySequence().toString()}
+                "scaling": self.scaling.currentData() or "", "hotkey": self.hotkey.keySequence().toString()}
 
 
 class PresetsDialog(QDialog):
@@ -311,6 +355,8 @@ class PresetsDialog(QDialog):
             available = display.is_size_available(preset["width"], preset["height"],
                                                   self.win.modes_for(preset_device(preset)))
             text = f"{preset_name(preset)}    ·    {preset_label(preset)}"
+            if preset_scaling(preset) is not None:
+                text += "    ·    " + next(label for label, key in scaling_mod.LABELS if key == preset["scaling"])
             if preset.get("hotkey"):
                 text += f"    ·    {preset['hotkey']}"
             if not available:

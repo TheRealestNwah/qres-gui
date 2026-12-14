@@ -4,6 +4,15 @@ All notable changes to QRes GUI. Versions before 1.0 were marked as
 pre-releases on GitHub, as is any later version that ships for testing before
 it has been proven on real hardware.
 
+## 1.11.0 — unreleased
+
+### Added
+- **Scaling for resolution presets** ([#57](https://github.com/TheRealestNwah/qres-gui/issues/57)). A preset can now keep the aspect
+  ratio, centre the picture or stretch it, like a game profile, so a narrower
+  resolution on an ultrawide doesn't have to be stretched. It's undone along with
+  the resolution if you don't keep the switch. Your graphics driver decides
+  whether to follow it: turn GPU scaling on in its control panel.
+
 ## 1.10.0 — 2026-09-24
 
 ### Added

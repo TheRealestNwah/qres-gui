@@ -13,7 +13,7 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from qres_gui import (__version__, audio, autostart, config, diagnostics, display, engines, hdr, history, notify, paths,
-                      played, playnite, session, shortcuts, transfer, updates)
+                      played, playnite, scaling, session, shortcuts, transfer, updates)
 from qres_gui.gui import main_window, theme
 from qres_gui.gui.dialogs import (AddGameDialog, DiagnosticsDialog, HistoryDialog, PlayniteDialog, ReadinessDialog,
                                   SettingsDialog, TransferDialog)
@@ -1268,6 +1268,55 @@ def test_preset_editor_offers_the_displays_and_saves_the_choice(win):
     # 3440 × 1440 isn't on that screen, so it snaps to what that screen runs
     assert (editor.width.value(), editor.height.value()) == (SECOND_DESKTOP.width, SECOND_DESKTOP.height)
     assert editor.preset()["display"] == SECOND.device
+
+
+def test_preset_editor_saves_the_scaling_choice(win):
+    from qres_gui.gui.presets import PresetEditor
+    preset = {"name": "", "width": 2560, "height": 1440, "refresh": 0}
+    assert PresetEditor(win, win.modes, preset, displays=win.displays).preset()["scaling"] == ""
+    editor = PresetEditor(win, win.modes, dict(preset, scaling="aspect"), displays=win.displays)
+    assert editor.preset()["scaling"] == "aspect"
+
+
+def test_a_preset_passes_its_scaling_to_the_switch(win, monkeypatch):
+    win.cfg["presets"] = [{"name": "Bars", "width": 2560, "height": 1440, "refresh": 0, "scaling": "aspect"}]
+    win._refresh_presets()
+    asked = []
+    monkeypatch.setattr(main_window, "ApplyResolutionDialog",
+                        lambda *a, **k: type("D", (), {"exec": lambda self: asked.append(k["scaling"]) or 0})())
+    win._preset_chips[0][0].click()
+    assert asked == [scaling.ASPECT]
+
+
+@pytest.mark.parametrize("keep", [False, True])
+@pytest.mark.parametrize("target", [display.Mode(2560, 1440, 165), display.Mode(3440, 1440, 165)])
+def test_applying_scaling_is_undone_unless_kept(win, monkeypatch, target, keep):
+    """Also at the current resolution, where the scaling mode is the only change."""
+    from qres_gui.gui import presets
+    mode = [scaling.IDENTITY]
+    monkeypatch.setattr(scaling, "current", lambda device=None: mode[-1])
+    monkeypatch.setattr(scaling, "set_mode", lambda value, device=None: mode.append(value) or True)
+    monkeypatch.setattr(display, "set_mode", lambda *a, **k: "test")
+    dialog = presets.ApplyResolutionDialog(win, target, None, True, scaling=scaling.ASPECT)
+    dialog._switch()
+    assert mode[-1] == scaling.ASPECT and not dialog.keep_btn.isHidden()
+    dialog._keep() if keep else dialog.reject()
+    assert mode[-1] == (scaling.ASPECT if keep else scaling.IDENTITY)
+
+
+def test_a_preset_still_switches_when_scaling_is_refused(win, monkeypatch):
+    from qres_gui.gui import presets
+
+    def refuse(value, device=None):
+        raise scaling.ScalingError("the driver said no")
+
+    monkeypatch.setattr(scaling, "current", lambda device=None: scaling.IDENTITY)
+    monkeypatch.setattr(scaling, "set_mode", refuse)
+    monkeypatch.setattr(display, "set_mode", lambda *a, **k: "test")
+    dialog = presets.ApplyResolutionDialog(win, display.Mode(2560, 1440, 165), None, True, scaling=scaling.ASPECT)
+    dialog._switch()
+    assert "the driver said no" in dialog.message.text() and not dialog.keep_btn.isHidden()
+    dialog.reject()
 
 
 def test_presets_dialog_add_edit_remove_persist(win, monkeypatch):

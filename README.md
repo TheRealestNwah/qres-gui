@@ -294,6 +294,11 @@ the list, create it as a **custom resolution** in your graphics control panel
 (NVIDIA, AMD or Intel) first; QRes GUI flags presets that aren't available yet
 and explains this if a switch fails.
 
+A preset narrower than your display can set **Scaling** (keep aspect ratio,
+centred or stretch to fill), applied with the resolution and undone if you don't
+keep the switch. Your graphics driver decides whether to follow it, so turn GPU
+scaling on in its control panel.
+
 **Tray icon and global hotkeys.** QRes GUI shows a system-tray icon (right-click
 for presets, restore and quit). Give any preset — or *Restore desktop
 resolution* — a system-wide hotkey (**Settings**, or a preset's editor) that
