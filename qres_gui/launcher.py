@@ -334,6 +334,8 @@ class _Switch:
             else:
                 log.info("not changing scaling for %s: Windows didn't report the current mode", self.game_id)
                 want_scaling = None
+        if active is not None and not inherit:
+            self._put_back_other_display(active)  # the new record is about to replace this one
         # Saved with the record so whatever ends this switch - us, the guard,
         # Playnite's stop script, the Restore button - runs them, once.
         self.after = commands.planned(self.cfg, self.entry, commands.AFTER) + stale_after
@@ -365,6 +367,16 @@ class _Switch:
             time.sleep(float(self.cfg.get("switch_delay", 1.0)))
         finally:
             guard_starting.join(30)
+
+    def _put_back_other_display(self, active: dict) -> None:
+        """Restore what a leftover record changed on another display. Audio is carried over instead,
+        and so are its "after" commands."""
+        record = {**active, "original_audio": None}
+        result = _put_back(record, self.cfg)
+        if putback.RESOLUTION in result.failed:
+            _couldnt_switch_back(record, result)
+        problems = list(result.failed)
+        history.finish(active.get("launch"), history.PARTIAL if problems else history.RECOVERED, problems)
 
     def _forget_unmade_switch(self, original: display.Mode, carried_scaling) -> None:
         """After a refused mode: if the display never moved, there's no resolution to restore."""

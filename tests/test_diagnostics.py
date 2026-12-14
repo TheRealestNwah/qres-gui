@@ -212,6 +212,16 @@ def test_a_refresh_rate_it_doesnt_offer_says_what_it_will_use(ready):
     assert "144 Hz isn't offered" in rows["Resolution"].value and "use 165 Hz" in rows["Resolution"].value
 
 
+def test_a_leftover_switch_counts_as_the_desktop_mode(ready, monkeypatch):
+    original = display.current_mode(None)
+    monkeypatch.setattr(session, "read", lambda: {"original": original.to_dict(), "game_id": "steam:9"})
+    monkeypatch.setattr(session, "owner_alive", lambda data: False)
+    stuck = display.Mode(2560, 1440, original.refresh)   # where the crashed game left the screen
+    monkeypatch.setattr(display, "current_mode", lambda device=None: stuck)
+    rows = _rows(diagnostics.readiness(CFG, "gog:1", _profile()))
+    assert rows["Resolution"].value.endswith(f"from {original}")
+
+
 def test_a_second_display_is_switched_without_qres(ready):
     rows = _rows(diagnostics.readiness(CFG, "gog:1", _profile(display=SECOND.device, width=1280, height=720)))
     assert rows["Switched by"].ok and "Windows API" in rows["Switched by"].value

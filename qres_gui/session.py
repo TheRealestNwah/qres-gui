@@ -61,6 +61,14 @@ def owner_alive(data: dict) -> bool:
         return False
 
 
+def leftover_original(device: str | None) -> dict | None:
+    """The desktop mode an earlier launch never switched `device` back to, if one is on record."""
+    data = read()
+    if not data or owner_alive(data) or (data.get("device") or None) != (device or None):
+        return None
+    return data.get("original")
+
+
 def clear(pid: int | None = None, token: str | None = None) -> None:
     """Delete the record; with `pid` or `token`, only if it still matches."""
     if pid is not None or token is not None:

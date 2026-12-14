@@ -10,6 +10,9 @@ it has been proven on real hardware.
 - A helper such as a crash reporter or runtime installer no longer keeps the
   desktop switched (#76), and a game installed straight into a folder like
   `steamapps\common` no longer matches every program in it (#77).
+- A switch left behind on a second display is put back before the next game
+  replaces its record (#78), and the readiness check no longer misreads the
+  desktop mode while a switch is left over (#79).
 - If Windows refuses a game's resolution, its playback device is still switched,
   and the launch history no longer says "Restored"
   ([#65](https://github.com/TheRealestNwah/qres-gui/issues/65)).
