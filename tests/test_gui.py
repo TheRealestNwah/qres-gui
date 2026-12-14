@@ -1159,6 +1159,15 @@ def test_a_dialog_that_cant_switch_back_says_so_and_still_restores_scaling(win, 
     assert warned and "stuck" in warned[0]
 
 
+def test_the_panel_agrees_with_the_list_when_watch_games_covers_a_game(win):
+    win.cfg["watch_games"] = True
+    for game_id, status in (("steam:10", "steam_status"), ("gog:1453375253", "shortcut_status")):
+        select(win, game_id)
+        win.detail.enabled.setChecked(True)
+        assert row(win, game_id)[3] == "When it starts"
+        assert "Switches when the game starts" in getattr(win.detail, status).text()
+
+
 def _stale(game_id, **extra):
     """A switch record whose launcher has gone, for launch `extra["launch"]`."""
     session.write(DESKTOP.to_dict(), game_id, **extra)

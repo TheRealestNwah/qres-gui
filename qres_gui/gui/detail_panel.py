@@ -635,10 +635,12 @@ class DetailPanel(QScrollArea):
         entry = self._entry(create=False)
         enabled = bool(entry.get("enabled"))
         watch_needed = self.game.needs_watch and not entry.get("watch")
+        # The list's answer, so the two can't disagree about a game "watch games" covers.
+        watched = self.win.hook_status(self.game, entry)[0] == "When it starts"
         if self.game.store == "steam":
-            self._refresh_steam(enabled)
+            self._refresh_steam(enabled, watched)
         else:
-            self._refresh_shortcuts(entry, enabled, watch_needed)
+            self._refresh_shortcuts(entry, enabled, watch_needed, watched)
         self._refresh_args(entry)
 
         if self.game.needs_watch:
@@ -750,7 +752,7 @@ class DetailPanel(QScrollArea):
             entry["engine_args"] = choices
         self._changed()   # refreshes the panel too, and with it the "Adds:" line
 
-    def _refresh_steam(self, enabled: bool) -> None:
+    def _refresh_steam(self, enabled: bool, watched: bool) -> None:
         appid = self.game.id.split(":", 1)[1]
         current = self.win.launch_opts.get(appid, "")
         prefix = self.win.steam_prefix(self.game.id)
@@ -774,6 +776,10 @@ class DetailPanel(QScrollArea):
             theme.set_state(self.steam_status, "warn",
                             f"The launch options run a different copy of QRes GUI "
                             f"({steam.hooked_launcher(current)}). Update them to use {target}.")
+        elif watched:
+            theme.set_state(self.steam_status, "ok",
+                            "✓  Switches when the game starts, while QRes GUI is running. Apply to Steam "
+                            "to switch without it.")
         elif enabled:
             theme.set_state(self.steam_status, "warn",
                             "Not hooked up yet: Steam will start the game without switching.")
@@ -796,7 +802,7 @@ class DetailPanel(QScrollArea):
             self.steam_hint.setText(self.steam_hint.text() + " Started from Playnite, it switches through "
                                     "Playnite's scripts either way; the launch options cover starting it from Steam.")
 
-    def _refresh_shortcuts(self, entry: dict, enabled: bool, watch_needed: bool) -> None:
+    def _refresh_shortcuts(self, entry: dict, enabled: bool, watch_needed: bool, watched: bool) -> None:
         launch = entry.get("launch") or self.game.launch or {}
         if launch.get("type") == "exe":
             self.target_label.setText(f"Starts  {launch.get('path', '')}  {config.full_args(entry)}".rstrip())
@@ -813,7 +819,10 @@ class DetailPanel(QScrollArea):
 
         found = shortcuts.existing(self.game.name)
         playnite_only = not launch
-        if playnite_only:
+        if watched:
+            theme.set_state(self.shortcut_status, "ok",
+                            "✓  Switches when the game starts, while QRes GUI is running.")
+        elif playnite_only:
             if self.win.playnite_hooked:
                 theme.set_state(self.shortcut_status, "ok" if enabled else "off",
                                 "✓  Switches when started from Playnite." if enabled else

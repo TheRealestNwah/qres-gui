@@ -12,6 +12,8 @@ it has been proven on real hardware.
   ([#65](https://github.com/TheRealestNwah/qres-gui/issues/65)).
 - A crashed game on a second display no longer makes the next one forget your
   usual playback device (#66).
+- With "watch games" on, the game panel no longer warns that a covered game
+  isn't hooked up ([#69](https://github.com/TheRealestNwah/qres-gui/issues/69)).
 - **Putting the desktop back** behaves the same however a switch ends.
   - HDR and scaling are no longer forgotten when a leftover switch is found with
     the resolution already right ([#60](https://github.com/TheRealestNwah/qres-gui/issues/60)).
