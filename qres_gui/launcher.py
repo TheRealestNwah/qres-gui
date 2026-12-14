@@ -290,7 +290,8 @@ class _Switch:
         # Audio follows the same session as the display, so a game can start
         # with headphones/speakers selected and reliably return Windows to its
         # earlier default endpoint. A missing headset is an optional failure.
-        carried_audio = active.get("original_audio") if inherit else None
+        # Audio isn't a property of a screen, so any leftover record's counts.
+        carried_audio = (active or {}).get("original_audio")
         want_audio = self.entry.get("audio_device") or None
         try:
             desktop_audio = audio.default_id() if carried_audio is None else str(carried_audio)
@@ -354,20 +355,35 @@ class _Switch:
                          self.device or "the primary display", how)
                 # After the resolution: changing the mode can bring back the display's own scaling.
                 _switch_scaling(want_scaling, self.game_id, device=self.device)
-            if change_audio:
-                _switch_audio(want_audio, self.game_id)
-            time.sleep(float(self.cfg.get("switch_delay", 1.0)))
         except display.DisplayError as exc:
             notify.notify(f"Couldn't switch to {target}",
                           f"{self.name} is starting at your current resolution. ({exc})", game_id=self.game_id)
+            self._forget_unmade_switch(original, carried_scaling)
+        try:
+            if change_audio:   # not part of the display: a refused mode doesn't stop it
+                _switch_audio(want_audio, self.game_id)
+            time.sleep(float(self.cfg.get("switch_delay", 1.0)))
         finally:
             guard_starting.join(30)
 
+    def _forget_unmade_switch(self, original: display.Mode, carried_scaling) -> None:
+        """After a refused mode: if the display never moved, there's no resolution to restore."""
+        try:
+            if display.current_mode(self.device) != original:
+                return
+        except display.DisplayError:
+            return  # can't tell, so leave it to be restored
+        self.original = None
+        if carried_scaling is None:
+            self.scaling_original = None
+
     def restore(self) -> tuple[str, list[str]]:
         """Undo the switch; returns how that went, for the launch history (see history.finish)."""
-        if self.original is None and self.hdr_original is None and self.scaling_original is None and self.audio_original is None:
+        if self.token is None:
             return history.UNCHANGED, []
-        if not self.entry.get("quick_restore"):
+        changed = any(value is not None for value in
+                      (self.original, self.hdr_original, self.scaling_original, self.audio_original))
+        if changed and not self.entry.get("quick_restore"):
             time.sleep(float(self.cfg.get("restore_delay", 1.0)))
         record = {"original": self.original.to_dict() if self.original is not None else None,
                   "device": self.device, "original_scaling": self.scaling_original,
@@ -376,7 +392,9 @@ class _Switch:
         result = _put_back(record, self.cfg)
         if putback.RESOLUTION in result.failed:
             _couldnt_switch_back(record, result)
-        return putback.close(record, result, name=self.name)
+        # With nothing changed the record still has to go, and "after" commands still run.
+        return putback.close(record, result, outcome=history.CLEAN if changed else history.UNCHANGED,
+                             name=self.name)
 
 
 # --- tying the game to the launcher ----------------------------------------

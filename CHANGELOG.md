@@ -7,6 +7,11 @@ it has been proven on real hardware.
 ## Unreleased
 
 ### Fixed
+- If Windows refuses a game's resolution, its playback device is still switched,
+  and the launch history no longer says "Restored"
+  ([#65](https://github.com/TheRealestNwah/qres-gui/issues/65)).
+- A crashed game on a second display no longer makes the next one forget your
+  usual playback device (#66).
 - **Putting the desktop back** behaves the same however a switch ends.
   - HDR and scaling are no longer forgotten when a leftover switch is found with
     the resolution already right ([#60](https://github.com/TheRealestNwah/qres-gui/issues/60)).
