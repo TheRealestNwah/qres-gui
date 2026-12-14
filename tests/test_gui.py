@@ -1103,6 +1103,62 @@ def test_restore_desktop_still_restores_the_resolution_if_hdr_fails(win, monkeyp
     assert "HDR couldn't be put back" in win.statusBar().currentMessage()
 
 
+def _hdr_calls(monkeypatch):
+    calls = []
+    monkeypatch.setattr(hdr, "set_enabled", lambda on, device=None: calls.append(on) or True)
+    return calls
+
+
+def test_a_leftover_switch_at_the_desktop_mode_still_puts_back_hdr_and_scaling(win, monkeypatch):
+    """An HDR-only profile never changes the resolution, so a match says nothing about HDR."""
+    hdr_calls, scaling_calls = _hdr_calls(monkeypatch), []
+    monkeypatch.setattr(scaling, "set_mode", lambda value, device=None: scaling_calls.append(value))
+    launch = history.start("steam:10", history.STEAM, "Counter Test")
+    _stale("steam:10", launch=launch, original_hdr=False, original_scaling=1)
+    win._check_leftover_session()
+    assert hdr_calls == [False] and scaling_calls == [1]
+    assert session.read() is None and history.load()[0]["restore"] == history.RECOVERED
+
+
+def test_the_restore_button_is_enabled_for_a_record_at_the_desktop_mode(win):
+    win._poll_state()
+    assert not win.restore_btn.isEnabled()
+    _stale("steam:10", original_hdr=False)
+    win._poll_state()
+    assert win.restore_btn.isEnabled()
+
+
+def test_restore_desktop_reports_every_part_that_didnt_come_back(win, monkeypatch):
+    def refuse(*_args):
+        raise scaling.ScalingError("the driver said no")
+
+    monkeypatch.setattr(scaling, "set_mode", refuse)
+    _hdr_calls(monkeypatch)
+    _stale("steam:10", original_hdr=True, original_scaling=1)
+    win.restore_desktop()
+    message = win.statusBar().currentMessage()
+    assert "Scaling couldn't be put back" in message and "HDR turned back on" in message
+
+
+def test_a_dialog_that_cant_switch_back_says_so_and_still_restores_scaling(win, monkeypatch):
+    from qres_gui.gui import presets
+    scaled, warned = [], []
+    monkeypatch.setattr(scaling, "current", lambda device=None: scaling.IDENTITY)
+    monkeypatch.setattr(scaling, "set_mode", lambda value, device=None: scaled.append(value) or True)
+    monkeypatch.setattr(display, "set_mode", lambda *a, **k: "test")
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a[2]))
+    dialog = presets.ApplyResolutionDialog(win, display.Mode(2560, 1440, 165), None, True, scaling=scaling.ASPECT)
+    dialog._switch()
+
+    def stuck(*a, **k):
+        raise display.DisplayError("stuck")
+
+    monkeypatch.setattr(display, "set_mode", stuck)
+    dialog.reject()
+    assert scaled == [scaling.ASPECT, scaling.IDENTITY]
+    assert warned and "stuck" in warned[0]
+
+
 def _stale(game_id, **extra):
     """A switch record whose launcher has gone, for launch `extra["launch"]`."""
     session.write(DESKTOP.to_dict(), game_id, **extra)
@@ -1313,6 +1369,7 @@ def test_a_preset_still_switches_when_scaling_is_refused(win, monkeypatch):
     monkeypatch.setattr(scaling, "current", lambda device=None: scaling.IDENTITY)
     monkeypatch.setattr(scaling, "set_mode", refuse)
     monkeypatch.setattr(display, "set_mode", lambda *a, **k: "test")
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)   # this stand-in refuses the undo too
     dialog = presets.ApplyResolutionDialog(win, display.Mode(2560, 1440, 165), None, True, scaling=scaling.ASPECT)
     dialog._switch()
     assert "the driver said no" in dialog.message.text() and not dialog.keep_btn.isHidden()

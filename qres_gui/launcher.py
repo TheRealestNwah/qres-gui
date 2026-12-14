@@ -33,7 +33,7 @@ from logging.handlers import RotatingFileHandler
 
 import psutil
 
-from . import audio, commands, config, display, hdr, history, notify, paths, playnite, scaling, session
+from . import audio, commands, config, display, hdr, history, notify, paths, playnite, putback, scaling, session
 
 log = logging.getLogger("qres.launcher")
 
@@ -152,63 +152,64 @@ def run(game_id: str, command: list[str]) -> int:
             history.finish(launch, outcome, problems, end=ended)
 
 
-def _switch_hdr(on: bool | None, game_id: str, *, starting: bool, device: str | None = None) -> bool:
-    """Turn HDR on or off, if asked to (None means leave it alone); False if that failed.
+def _switch_hdr(on: bool | None, game_id: str, *, device: str | None = None) -> None:
+    """Turn HDR on or off for a starting game, if asked to (None means leave it alone).
 
-    Never raises. HDR is an extra, not the job: it must not stop a game from
-    starting, nor keep the resolution from being switched back.
+    Never raises. HDR is an extra, not the job: it must not stop a game from starting.
     """
     if on is None:
-        return True
+        return
     try:
         hdr.set_enabled(bool(on), device)
-        return True
     except Exception as exc:
         log.warning("couldn't turn HDR %s: %s", "on" if on else "off", exc)
-        detail = (f"{_game_name(game_id)} is starting with HDR as it is." if starting
-                  else "Put it back in Settings › System › Display.")
-        notify.notify(f"Couldn't turn HDR {'on' if on else 'off'}", f"{detail} ({exc})", game_id=game_id)
-        return False
+        notify.notify(f"Couldn't turn HDR {'on' if on else 'off'}",
+                      f"{_game_name(game_id)} is starting with HDR as it is. ({exc})", game_id=game_id)
 
 
-def _switch_scaling(value: int | None, game_id: str, *, starting: bool, device: str | None = None) -> bool:
-    """Set the display's scaling mode, if asked to (None means leave it alone); False if that failed. Never raises."""
+def _switch_scaling(value: int | None, game_id: str, *, device: str | None = None) -> None:
+    """Set the display's scaling mode for a starting game, if asked to. Never raises."""
     if value is None:
-        return True
+        return
     try:
         scaling.set_mode(int(value), device)
-        return True
     except Exception as exc:
         log.warning("couldn't set scaling to %s: %s", scaling.describe(value), exc)
-        if starting:
-            notify.notify("Couldn't change the scaling mode",
-                          f"{_game_name(game_id)} is starting with the display's own scaling. ({exc})",
-                          game_id=game_id)
-        return False
+        notify.notify("Couldn't change the scaling mode",
+                      f"{_game_name(game_id)} is starting with the display's own scaling. ({exc})",
+                      game_id=game_id)
 
 
-def _switch_audio(device_id: str | None, game_id: str, *, starting: bool) -> bool:
-    """Set the default playback device, if asked to; False if that failed. Never raises."""
+def _switch_audio(device_id: str | None, game_id: str) -> None:
+    """Set the default playback device for a starting game, if asked to. Never raises."""
     if not device_id:
-        return True
+        return
     try:
         audio.set_default(device_id)
-        return True
     except Exception as exc:
         log.warning("couldn't set playback device to %s: %s", device_id, exc)
-        if starting:
-            notify.notify("Couldn't change the playback device",
-                          f"{_game_name(game_id)} is starting with Windows' current audio device. ({exc})",
-                          game_id=game_id)
-        return False
+        notify.notify("Couldn't change the playback device",
+                      f"{_game_name(game_id)} is starting with Windows' current audio device. ({exc})",
+                      game_id=game_id)
 
 
-def _put_back(data: dict, game_id: str, device: str | None) -> list[str]:
-    """Put back the scaling, HDR and playback device a switch record holds; returns what didn't go back."""
-    results = [("scaling", _switch_scaling(data.get("original_scaling"), game_id, starting=False, device=device)),
-               ("HDR", _switch_hdr(data.get("original_hdr"), game_id, starting=False, device=device)),
-               ("playback device", _switch_audio(data.get("original_audio"), game_id, starting=False))]
-    return [what for what, ok in results if not ok]
+def _put_back(record: dict, cfg: dict) -> putback.Result:
+    """`putback.put_back`, telling the user about what only they can fix now."""
+    result = putback.put_back(record, qres=display.find_qres(cfg.get("qres_path")),
+                              temporary=bool(cfg.get("temporary", True)))
+    game_id = record.get("game_id") or ""
+    if putback.HDR in result.failed:
+        notify.notify(f"Couldn't turn HDR {'on' if record.get('original_hdr') else 'off'}",
+                      f"Put it back in Settings › System › Display. ({result.failed[putback.HDR]})",
+                      game_id=game_id)
+    return result
+
+
+def _couldnt_switch_back(record: dict, result: putback.Result) -> None:
+    mode = display.Mode.from_dict(record["original"])
+    notify.notify(f"Couldn't switch back to {mode}",
+                  f"Open QRes GUI and click Restore desktop resolution. ({result.failed[putback.RESOLUTION]})",
+                  game_id=record.get("game_id"))
 
 
 class _Switch:
@@ -301,13 +302,14 @@ class _Switch:
         if target == original and not change_hdr and not change_audio:
             log.info("target %s is the desktop mode; nothing to do", target)
             if inherit:
-                if display.current_mode(self.device) != original:  # a taken-over switch needs undoing
-                    display.set_mode(original, self.qres, self.temporary, self.device)
-                problems = _put_back(active, self.game_id, self.device)
-                session.clear()
-                history.finish(active.get("launch"), history.PARTIAL if problems else history.RECOVERED, problems)
-                commands.run_all(stale_after, commands.AFTER, active.get("game_id") or "",
-                                 _game_name(active.get("game_id") or ""))
+                record = dict(active)
+                if display.current_mode(self.device) == original:  # only a taken-over switch needs undoing
+                    record["original"] = None
+                result = _put_back(record, self.cfg)
+                if putback.RESOLUTION in result.failed:
+                    _couldnt_switch_back(record, result)
+                putback.close(active, result, outcome=history.RECOVERED,
+                              name=_game_name(active.get("game_id") or ""))
             # A record for another screen is left alone: we cannot restore it
             # from here, and the GUI offers to on its next start.
             return
@@ -345,15 +347,15 @@ class _Switch:
             # HDR first: switching it makes the display re-sync, which would
             # otherwise land on top of the resolution change.
             if change_hdr:
-                _switch_hdr(want, self.game_id, starting=True, device=self.device)
+                _switch_hdr(want, self.game_id, device=self.device)
             if self.original is not None:
                 how = display.set_mode(target, self.qres, self.temporary, self.device)
                 log.info("switched %s -> %s on %s (%s)", original, target,
                          self.device or "the primary display", how)
                 # After the resolution: changing the mode can bring back the display's own scaling.
-                _switch_scaling(want_scaling, self.game_id, starting=True, device=self.device)
+                _switch_scaling(want_scaling, self.game_id, device=self.device)
             if change_audio:
-                _switch_audio(want_audio, self.game_id, starting=True)
+                _switch_audio(want_audio, self.game_id)
             time.sleep(float(self.cfg.get("switch_delay", 1.0)))
         except display.DisplayError as exc:
             notify.notify(f"Couldn't switch to {target}",
@@ -367,19 +369,14 @@ class _Switch:
             return history.UNCHANGED, []
         if not self.entry.get("quick_restore"):
             time.sleep(float(self.cfg.get("restore_delay", 1.0)))
-        if self.original is not None:
-            try:
-                how = display.set_mode(self.original, self.qres, self.temporary, self.device)
-                log.info("restored %s (%s)", self.original, how)
-            except display.DisplayError as exc:
-                notify.notify(f"Couldn't switch back to {self.original}",
-                              f"Open QRes GUI and click Restore desktop resolution. ({exc})", game_id=self.game_id)
-                return history.FAILED, ["resolution"]  # keep the session record so the GUI can offer to restore
-        problems = _put_back({"original_scaling": self.scaling_original, "original_hdr": self.hdr_original,
-                              "original_audio": self.audio_original}, self.game_id, self.device)
-        session.clear(token=self.token)
-        commands.run_all(self.after, commands.AFTER, self.game_id, self.name)
-        return (history.PARTIAL if problems else history.CLEAN), problems
+        record = {"original": self.original.to_dict() if self.original is not None else None,
+                  "device": self.device, "original_scaling": self.scaling_original,
+                  "original_hdr": self.hdr_original, "original_audio": self.audio_original,
+                  "game_id": self.game_id, "token": self.token, "after": self.after}
+        result = _put_back(record, self.cfg)
+        if putback.RESOLUTION in result.failed:
+            _couldnt_switch_back(record, result)
+        return putback.close(record, result, name=self.name)
 
 
 # --- tying the game to the launcher ----------------------------------------
@@ -780,10 +777,8 @@ def guard(pid: int, token: str | None = None) -> int:
         already_back = False
     if already_back:
         log.info("owner %d is gone; the display is already back at %s", pid, mode)
-        problems = _put_back(data, game_id, device)
-        session.clear(token=data.get("token"))
-        history.finish(data.get("launch"), history.PARTIAL if problems else history.RECOVERED, problems)
-        commands.run_all(data.get("after"), commands.AFTER, game_id, name)
+        result = _put_back({**data, "original": None}, config.load())
+        putback.close(data, result, outcome=history.RECOVERED, name=name)
         return 0
     log.warning("owner %d ended without switching back; restoring", pid)
     try:
@@ -807,19 +802,21 @@ def restore() -> int:
     if not source:
         notify.notify("No desktop resolution saved", "Open QRes GUI once so it can record your desktop resolution.")
         return 1
-    mode = display.Mode.from_dict(source)
-    device = (data or {}).get("device") or None
-    how = display.set_mode(mode, display.find_qres(cfg.get("qres_path")),
-                           bool(cfg.get("temporary", True)), device)
-    log.info("restored %s on %s (%s)", mode, device or "the primary display", how)
-    game_id = (data or {}).get("game_id") or ""
-    problems = _put_back(data or {}, game_id, device)
-    session.clear()
-    # Whatever owned the switch didn't undo it (the guard calls this once it has
-    # taken the record over). A live owner will note its own outcome later.
-    if data and (data.get("pid") == os.getpid() or not session.owner_alive(data)):
-        history.finish(data.get("launch"), history.PARTIAL if problems else history.RECOVERED, problems)
-    commands.run_all((data or {}).get("after"), commands.AFTER, game_id, _game_name(game_id))
+    record = {**(data or {}), "original": source}
+    result = _put_back(record, cfg)
+    if putback.RESOLUTION in result.failed:
+        raise result.failed[putback.RESOLUTION]   # the record stays, to try again
+    if data is None:
+        return 0
+    game_id = data.get("game_id") or ""
+    # Run by hand while the owner is still there, this leaves the launch for it
+    # to finish - except that Playnite's stop script does nothing without a record.
+    if data.get("pid") != os.getpid() and session.owner_alive(data):
+        session.clear()
+        if data.get("source") == "playnite":
+            commands.run_all(data.get("after"), commands.AFTER, game_id, _game_name(game_id))
+    else:
+        putback.close(record, result, outcome=history.RECOVERED, name=_game_name(game_id))
     return 0
 
 
@@ -869,23 +866,14 @@ def playnite_stop(payload: str) -> int:
     entry = cfg.get("games", {}).get(data.get("game_id"), {})
     if not entry.get("quick_restore"):
         time.sleep(float(cfg.get("restore_delay", 1.0)))
-    mode = display.Mode.from_dict(data["original"])
-    device = data.get("device") or None
-    try:
-        how = display.set_mode(mode, display.find_qres(cfg.get("qres_path")),
-                               bool(cfg.get("temporary", True)), device)
-    except display.DisplayError as exc:
-        notify.notify(f"Couldn't switch back to {mode}",
-                      f"Open QRes GUI and click Restore desktop resolution. ({exc})", game_id=data.get("game_id"))
-        history.finish(data.get("launch"), history.FAILED, ["resolution"], end=ended)
-        return 1
-    log.info("restored %s after Playnite stopped %s (%s)", mode, data.get("game_id"), how)
-    problems = _put_back(data, data.get("game_id") or "", device)
-    session.clear(token=data.get("token"))
-    history.finish(data.get("launch"), history.PARTIAL if problems else history.CLEAN, problems, end=ended)
-    commands.run_all(data.get("after"), commands.AFTER, data.get("game_id") or "",
-                     _game_name(data.get("game_id") or ""))
-    return 0
+    result = _put_back(data, cfg)
+    failed = putback.RESOLUTION in result.failed
+    if failed:
+        _couldnt_switch_back(data, result)
+    else:
+        log.info("switched back after Playnite stopped %s", data.get("game_id"))
+    putback.close(data, result, end=ended, name=_game_name(data.get("game_id") or ""))
+    return 1 if failed else 0
 
 
 def adopt(game_id: str, pid: int) -> int:

@@ -14,10 +14,10 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QKeySequenceEdit, QLabel,
-    QLineEdit, QListWidget, QListWidgetItem, QPushButton, QSpinBox, QVBoxLayout,
+    QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QVBoxLayout,
 )
 
-from .. import display
+from .. import display, putback
 from .. import scaling as scaling_mod
 from . import theme
 
@@ -44,6 +44,17 @@ def preset_scaling(preset: dict) -> int | None:
 
 def preset_name(preset: dict) -> str:
     return str(preset.get("name") or "").strip() or preset_label(preset)
+
+
+def warn_not_put_back(parent, result: putback.Result, device: str | None) -> None:
+    """Say what a dialog couldn't undo: it keeps no record for Restore to work from."""
+    if not result.failed:
+        return
+    where = f" on Display {display.device_number(device)}" if device else ""
+    what = "\n".join(f"• {name}: {exc}" for name, exc in result.failed.items())
+    QMessageBox.warning(parent, "Couldn't switch back",
+                        f"Not everything{where} could be put back:\n\n{what}\n\n"
+                        "Change it in Windows Settings › System › Display.")
 
 
 class ApplyResolutionDialog(QDialog):
@@ -165,17 +176,15 @@ class ApplyResolutionDialog(QDialog):
     def done(self, result: int) -> None:
         self.timer.stop()
         if (self.switched or self.scaled) and not self.kept:
+            record = {"original": self.original.to_dict() if self.switched else None,
+                      "device": self.device, "original_scaling": self.original_scaling}
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
             try:
-                if self.switched:
-                    display.set_mode(self.original, self.qres, self.temporary, self.device)
-                if self.original_scaling is not None:
-                    scaling_mod.set_mode(self.original_scaling, self.device)
-            except (display.DisplayError, scaling_mod.ScalingError):
-                pass  # the main window's Restore button covers the resolution
+                undone = putback.put_back(record, qres=self.qres, temporary=self.temporary)
             finally:
                 QApplication.restoreOverrideCursor()
             self.switched = self.scaled = False
+            warn_not_put_back(self.parentWidget(), undone, self.device)
         super().done(result)
 
 

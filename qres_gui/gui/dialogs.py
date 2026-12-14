@@ -15,9 +15,10 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from .. import __version__, autostart, diagnostics, display, history, notify, paths, playnite, transfer
+from .. import __version__, autostart, diagnostics, display, history, notify, paths, playnite, putback, transfer
 from .. import scaling as scaling_mod
 from . import theme
+from .presets import warn_not_put_back
 
 
 def _browse_row(edit: QLineEdit, button: QPushButton) -> QWidget:
@@ -820,14 +821,13 @@ class TestResolutionDialog(QDialog):
     def done(self, result: int) -> None:
         self.timer.stop()
         if self.switched:
+            record = {"original": self.original.to_dict(), "device": self.device,
+                      "original_scaling": self.original_scaling}
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
             try:
-                display.set_mode(self.original, self.qres, self.temporary, self.device)
-                if self.scaling is not None and self.original_scaling is not None:
-                    scaling_mod.set_mode(self.original_scaling, self.device)
-            except (display.DisplayError, scaling_mod.ScalingError):
-                pass  # the main window's restore button covers this
+                undone = putback.put_back(record, qres=self.qres, temporary=self.temporary)
             finally:
                 QApplication.restoreOverrideCursor()
             self.switched = False
+            warn_not_put_back(self.parentWidget(), undone, self.device)
         super().done(result)

@@ -7,6 +7,7 @@ it to a log. The display is stubbed as in the other launcher tests.
 
 import base64
 import json
+import os
 import subprocess
 import sys
 import time
@@ -171,3 +172,15 @@ def test_playnite_runs_them_once_even_when_steam_starts_the_game_too(display_log
     finally:
         owner.kill()
     assert [e[0] for e in logged(events)] == ["before", "switch", "restore", "after"]
+
+
+def test_restore_by_hand_leaves_the_after_commands_to_a_live_launcher(monkeypatch):
+    ran = []
+    monkeypatch.setattr(launcher.commands, "run_all", lambda cmds, *a: ran.extend(cmds or []))
+    monkeypatch.setattr(display, "set_mode", lambda *a, **k: "test")
+    session.write({"width": 3440, "height": 1440, "refresh": 165}, "steam:1", after=["cleanup"])
+    other = {**session.read(), "pid": os.getppid()}
+    monkeypatch.setattr(session, "owner_alive", lambda data: True)
+    monkeypatch.setattr(session, "read", lambda: other)
+    assert launcher.restore() == 0
+    assert ran == []
