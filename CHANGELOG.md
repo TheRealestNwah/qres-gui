@@ -4,6 +4,18 @@ All notable changes to QRes GUI. Versions before 1.0 were marked as
 pre-releases on GitHub, as is any later version that ships for testing before
 it has been proven on real hardware.
 
+## Unreleased
+
+### Fixed
+- **Putting the desktop back** behaves the same however a switch ends.
+  - HDR and scaling are no longer forgotten when a leftover switch is found with
+    the resolution already right ([#60](https://github.com/TheRealestNwah/qres-gui/issues/60)).
+  - **Restore desktop resolution** stays available while there's anything left to
+    put back (#61), and lists everything that didn't come back (#62).
+  - The quick-switch and Test dialogs say when they couldn't switch back (#67).
+  - Running restore by hand during a game no longer runs its "after" commands
+    twice (#68).
+
 ## 1.11.0 — 2026-12-13
 
 ### Added

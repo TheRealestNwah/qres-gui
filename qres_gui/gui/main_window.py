@@ -17,8 +17,8 @@ from PySide6.QtWidgets import (
     QSplitter, QStatusBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from .. import (__version__, audio, autostart, commands, config, diagnostics, display, hdr, history, hooks, notify,
-                paths, played, playnite, scaling, session, shortcuts, templates, updates, watcher)
+from .. import (__version__, autostart, commands, config, diagnostics, display, history, hooks, notify,
+                paths, played, playnite, putback, scaling, session, shortcuts, templates, updates, watcher)
 from ..stores import STORE_LABELS, Game, SteamClient, detect_all, steam
 from . import theme
 from .detail_panel import DetailPanel
@@ -1447,54 +1447,36 @@ class MainWindow(QMainWindow):
                 return
         source = (active or {}).get("original") or self.cfg.get("desktop_mode")
         mode = display.Mode.from_dict(source)
-        # Put back the screen the record names, and the HDR state with it - this
-        # is the button the launcher's own failure notifications point people at,
-        # so it has to undo everything a switch did, not just the resolution.
-        device = (active or {}).get("device") or None
-        want_hdr = (active or {}).get("original_hdr")
-        want_scaling = (active or {}).get("original_scaling")
-        want_audio = (active or {}).get("original_audio")
+        # The record names the screen and everything that was changed; this is the
+        # button the launcher's own failure notifications point people at.
+        result = self._put_back({**(active or {}), "original": source})
+        if putback.RESOLUTION in result.failed:
+            QMessageBox.warning(self, "Restore desktop resolution", str(result.failed[putback.RESOLUTION]))
+            return
+        notes = ""
+        if putback.SCALING in result.failed:
+            notes += f"  Scaling couldn't be put back: {result.failed[putback.SCALING]}"
+        if putback.HDR in result.failed:
+            notes += f"  HDR couldn't be put back: {result.failed[putback.HDR]}"
+        elif result.hdr_changed:
+            notes += f"  HDR turned back {'on' if active['original_hdr'] else 'off'}."
+        if putback.AUDIO in result.failed:
+            notes += f"  Playback device couldn't be put back: {result.failed[putback.AUDIO]}"
+        elif result.audio_changed:
+            notes += "  Playback device put back."
+        if active and not session.owner_alive(active):
+            # Its owner is gone, so this is the only end the launch will get. (A live owner notes its own.)
+            putback.close(active, result, outcome=history.RECOVERED, run_after=self._run_after_commands)
+        self.statusBar().showMessage(f"Switched to {mode} ({result.how}).{notes}", 8000)
+        self._poll_state()
+
+    def _put_back(self, record: dict) -> putback.Result:
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            how = display.set_mode(mode, display.find_qres(self.cfg.get("qres_path")),
-                                   self.cfg.get("temporary", True), device)
-        except display.DisplayError as exc:
-            QMessageBox.warning(self, "Restore desktop resolution", str(exc))
-            return
+            return putback.put_back(record, qres=display.find_qres(self.cfg.get("qres_path")),
+                                    temporary=bool(self.cfg.get("temporary", True)))
         finally:
             QApplication.restoreOverrideCursor()
-        hdr_note = ""
-        problems = []   # what didn't come back, for the launch history
-        if want_scaling is not None:
-            try:
-                scaling.set_mode(int(want_scaling), device)
-            except Exception as exc:  # as with HDR: the resolution is back, which matters most
-                hdr_note = f"  Scaling couldn't be put back: {exc}"
-                problems.append("scaling")
-        if want_hdr is not None:
-            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-            try:
-                if hdr.set_enabled(bool(want_hdr), device):
-                    hdr_note = f"  HDR turned back {'on' if want_hdr else 'off'}."
-            except Exception as exc:  # the resolution is already back; don't undo that over HDR
-                hdr_note = f"  HDR couldn't be put back: {exc}"
-                problems.append("HDR")
-            finally:
-                QApplication.restoreOverrideCursor()
-        if want_audio:
-            try:
-                audio.set_default(want_audio)
-                hdr_note += "  Playback device put back."
-            except audio.AudioError as exc:
-                hdr_note += f"  Playback device couldn't be put back: {exc}"
-                problems.append("playback device")
-        if active and not session.owner_alive(active):
-            session.clear()
-            # Its owner is gone, so this is the only end the launch will get. (A live owner notes its own.)
-            history.finish(active.get("launch"), history.PARTIAL if problems else history.RECOVERED, problems)
-            self._run_after_commands(active)
-        self.statusBar().showMessage(f"Switched to {mode} ({how}).{hdr_note}", 8000)
-        self._poll_state()
 
     def _run_after_commands(self, record: dict) -> None:
         """Run a finished switch's "after" commands without holding up the window."""
@@ -1534,14 +1516,14 @@ class MainWindow(QMainWindow):
         except display.DisplayError:
             current = None  # unplugged since; offer the restore rather than drop the record
         if current == original:
-            if active.get("original_audio"):
-                try:
-                    audio.set_default(active["original_audio"])
-                except audio.AudioError:
-                    pass
-            session.clear()
-            history.finish(active.get("launch"), history.RECOVERED)
-            self._run_after_commands(active)   # the display came back; what was due after it still is
+            # Only the resolution is known to be right; HDR, scaling and audio may not be.
+            result = self._put_back({**active, "original": None})
+            putback.close(active, result, outcome=history.RECOVERED,
+                          run_after=self._run_after_commands)   # what was due after it still is
+            if result.failed:
+                self.statusBar().showMessage(
+                    "Couldn't put back after the last game: "
+                    + "; ".join(f"{what} ({exc})" for what, exc in result.failed.items()), 15000)
             return
         where = f" on Display {display.device_number(device)}" if device else ""
         answer = QMessageBox.question(
@@ -1568,9 +1550,11 @@ class MainWindow(QMainWindow):
         self._update_preset_highlight()
         self.refresh_tray()
         desktop = self.cfg.get("desktop_mode")
-        self.restore_btn.setEnabled(bool(desktop) and display.Mode.from_dict(desktop) != current)
-
         active = session.read()
+        # A leftover record can hold HDR, audio or another screen to put back.
+        self.restore_btn.setEnabled(active is not None
+                                    or bool(desktop) and display.Mode.from_dict(desktop) != current)
+
         if active and session.owner_alive(active):
             name = (self.cfg["games"].get(active.get("game_id")) or {}).get("name", "a game")
             theme.set_state(self.session_label, "ok", f"●  Running {name} through QRes")
