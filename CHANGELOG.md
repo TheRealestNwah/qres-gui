@@ -4,6 +4,22 @@ All notable changes to QRes GUI. Versions before 1.0 were marked as
 pre-releases on GitHub, as is any later version that ships for testing before
 it has been proven on real hardware.
 
+## Unreleased
+
+### Fixed
+- A second QRes GUI window no longer runs beside the first and overwrites its
+  settings; it brings the running one forward instead (#83).
+- A brief read error no longer makes QRes treat your settings as damaged and
+  move them aside (#84).
+- Importing a profile file now lists the program a hand-added game would start,
+  and drops launch details that can't be used (#85).
+- A failed notification can no longer hold up a game starting (#86).
+- Games in a shallow folder such as `D:\MyGame` are recognised the same way
+  everywhere (#87), and two games starting at once no longer leave the desktop at
+  the game's resolution (#88).
+- Uninstalling no longer stops dead when a Steam or Playnite file is damaged;
+  it explains and asks whether to carry on (#89).
+
 ## 1.11.1 — 2026-12-13
 
 ### Fixed
