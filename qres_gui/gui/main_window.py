@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import ctypes
 import html
 import os
 import re
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
 
-from PySide6.QtCore import QFileInfo, QRect, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEventLoop, QFileInfo, QRect, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QBrush, QColor, QDesktopServices, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QFileIconProvider, QFrame, QHBoxLayout,
@@ -84,6 +86,7 @@ class MainWindow(QMainWindow):
         self._watch_targets: list[watcher.Target] = []
         self._watch_spec: list | None = None      # what the targets were built from
         self._watch_building = False
+        self._putting_back = False
         self._watch_cooldown: dict[str, float] = {}
 
         self._init_defaults()
@@ -1429,6 +1432,8 @@ class MainWindow(QMainWindow):
         self.refresh_rows()
 
     def restore_desktop(self) -> None:
+        if self._putting_back:
+            return
         active = session.read()
         if active and session.owner_alive(active):
             name = (self.cfg["games"].get(active.get("game_id")) or {}).get("name", "A game")
@@ -1464,12 +1469,40 @@ class MainWindow(QMainWindow):
         self._poll_state()
 
     def _put_back(self, record: dict) -> putback.Result:
+        """`putback.put_back` on a worker thread, so a slow display or QRes doesn't freeze the window.
+
+        Waits in a nested event loop (the window keeps painting) with the window disabled,
+        so this still returns the result to its caller, and nothing can start a second put-back.
+        """
+        if self._putting_back:
+            return putback.Result()   # a hotkey or the tray fired again; the first one is doing it
+        self._putting_back = True
+        qres, temporary = display.find_qres(self.cfg.get("qres_path")), bool(self.cfg.get("temporary", True))
+
+        def work() -> putback.Result:
+            # The playback device goes through COM, which each thread must join first.
+            ctypes.windll.ole32.CoInitializeEx(None, 2)
+            try:
+                return putback.put_back(record, qres=qres, temporary=temporary)
+            finally:
+                ctypes.windll.ole32.CoUninitialize()
+
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        self.setEnabled(False)
         try:
-            return putback.put_back(record, qres=display.find_qres(self.cfg.get("qres_path")),
-                                    temporary=bool(self.cfg.get("temporary", True)))
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(work)
+                loop = QEventLoop()
+                timer = QTimer(interval=30, timeout=lambda: future.done() and loop.quit())
+                timer.start()
+                if not future.done():
+                    loop.exec()
+                timer.stop()
+                return future.result()
         finally:
+            self.setEnabled(True)
             QApplication.restoreOverrideCursor()
+            self._putting_back = False
 
     def _run_after_commands(self, record: dict) -> None:
         """Run a finished switch's "after" commands without holding up the window."""
