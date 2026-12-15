@@ -66,6 +66,7 @@ def test_switch_failure_notifies_and_still_launches(isolated, monkeypatch):
     cfg["games"]["steam:1"] = {"name": "Test Game", "enabled": True, "width": 2560, "height": 1440}
     config.save(cfg)
     assert launcher.run("steam:1", [sys.executable, "-c", "raise SystemExit(7)"]) == 7
+    notify.wait()
     assert shown[0][0].startswith("Couldn't switch to 2560")
     assert "Test Game" in shown[0][1]
 
@@ -77,6 +78,7 @@ def test_start_failure_notifies_with_game_name(isolated):
                              "launch": {"type": "exe", "path": r"C:\nope\missing.exe"}}
     config.save(cfg)
     assert launcher.main(["run", "gog:1"]) == 1
+    notify.wait()
     assert shown[0][0] == "Couldn't start Stardew Valley"
     assert shown[0][1].startswith(r"C:\nope\missing.exe doesn't exist")
 
@@ -102,6 +104,17 @@ def test_guard_restores_and_says_so(isolated, monkeypatch):
 
     assert launcher.guard(proc.pid) == 0
     assert calls == [desktop]
+    notify.wait()
     assert shown[0][0] == "Resolution restored" and "MGS4" in shown[0][1]
     assert notify.read_events()[-1]["level"] == "info"
     assert session.read() is None
+
+
+def test_a_launcher_notification_never_waits_on_a_message_box(isolated, monkeypatch):
+    """A failed toast must not leave a modal box holding up the game."""
+    _, boxes = isolated
+    monkeypatch.setattr(notify, "toast", lambda title, message: False)
+    launcher._notify("t", "m")
+    notify.wait()
+    assert boxes == []
+    assert notify.read_events()[-1]["title"] == "t"
