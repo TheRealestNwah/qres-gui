@@ -2,6 +2,7 @@
 
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -9,11 +10,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
 
 import pytest
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from qres_gui import (__version__, audio, autostart, config, diagnostics, display, engines, hdr, history, notify, paths,
-                      played, playnite, scaling, session, shortcuts, transfer, updates)
+                      played, playnite, putback, scaling, session, shortcuts, transfer, updates)
 from qres_gui.gui import main_window, theme
 from qres_gui.gui.dialogs import (AddGameDialog, DiagnosticsDialog, HistoryDialog, PlayniteDialog, ReadinessDialog,
                                   SettingsDialog, TransferDialog)
@@ -1902,3 +1903,23 @@ def test_a_second_copy_asks_the_first_to_show_itself(qapp, monkeypatch):
     finally:
         server.close()
     assert shown
+
+
+def test_putting_back_runs_off_the_ui_thread_and_still_returns_its_result(win, monkeypatch):
+    """A slow display must not freeze the window, and callers still get the result back."""
+    seen = []
+
+    def slow_put_back(record, *, qres=None, temporary=True):
+        seen.append(threading.current_thread() is threading.main_thread())
+        time.sleep(0.2)
+        return putback.Result(how="stub")
+
+    monkeypatch.setattr(putback, "put_back", slow_put_back)
+    ticks = []
+    timer = QTimer(interval=20, timeout=lambda: ticks.append(1))
+    timer.start()
+    result = win._put_back({"original": {"width": 1920, "height": 1080, "refresh": 60}})
+    timer.stop()
+    assert result.how == "stub" and seen == [False]
+    assert len(ticks) >= 3          # the event loop kept running while it waited
+    assert win.isEnabled() and not win._putting_back
