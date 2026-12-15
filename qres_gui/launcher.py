@@ -48,6 +48,7 @@ APPEAR_TIMEOUT = 180.0  # how long to wait for a watched process to show up
 EXIT_GRACE = 3.0        # a game gone for this long is closed (covers self-restarts)
 EXIT_STEAM_RUNNING = 3     # remove-hooks: Steam must be closed first
 EXIT_PLAYNITE_RUNNING = 4  # remove-hooks: Playnite must be closed first
+EXIT_COULDNT_REMOVE = 5    # remove-hooks: a Steam or Playnite file couldn't be read or written
 GUARD_POLL = 2.0           # seconds between guard checks
 ADOPT_POLL = 1.0           # seconds between checks on a game that started without QRes
 
@@ -967,17 +968,19 @@ def check_update() -> int:
 def remove_hooks(report: str | None) -> int:
     """Strip our Steam launch options and Playnite scripts, and delete game shortcuts
     (for the uninstaller). Touches nothing, and exits with EXIT_STEAM_RUNNING or
-    EXIT_PLAYNITE_RUNNING, if Steam or Playnite needs changing but is open.
+    EXIT_PLAYNITE_RUNNING, if Steam or Playnite needs changing but is open, and with
+    EXIT_COULDNT_REMOVE if one of their files is damaged.
     """
     from . import hooks
     from .stores.steam import SteamClient, SteamRunningError
 
     client = SteamClient()
-    found = hooks.find(client)
-    summary = {"steam": sorted(found.steam), "shortcuts": [str(p) for p in found.shortcut_files],
-               "playnite": found.playnite, "status": "ok"}
+    summary = {"steam": [], "shortcuts": [], "playnite": False, "status": "ok"}
     code = 0
     try:
+        found = hooks.find(client)
+        summary.update(steam=sorted(found.steam), shortcuts=[str(p) for p in found.shortcut_files],
+                       playnite=found.playnite)
         hooks.remove(client, found)
         log.info("removed hooks: %s", summary)
     except SteamRunningError:
@@ -986,6 +989,9 @@ def remove_hooks(report: str | None) -> int:
     except playnite.PlayniteRunningError:
         summary["status"], code = "playnite-running", EXIT_PLAYNITE_RUNNING
         log.info("can't remove Playnite scripts while Playnite is running")
+    except Exception as exc:  # a damaged Steam or Playnite file mustn't leave the uninstaller guessing
+        log.exception("couldn't remove the hooks")
+        summary["status"], summary["error"], code = "error", str(exc), EXIT_COULDNT_REMOVE
     if report:
         with open(report, "w", encoding="utf-8") as fh:
             json.dump(summary, fh)

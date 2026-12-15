@@ -56,6 +56,19 @@ try {
                 }
                 continue
             }
+            if ($proc.ExitCode -eq 5) {
+                # 5: a Steam or Playnite file is damaged, so QRes can't be taken out of it.
+                Write-Host "QRes couldn't take itself out of Steam or Playnite: one of their files looks damaged (see $settings\launcher.log)."
+                Write-Host "Games started from Steam may stop launching until their launch options are cleared by hand."
+                if ($Quiet) { Finish 1 }
+                $answer = Read-Host "Uninstall anyway? [y/N]"
+                if ($answer -notmatch "^y") {
+                    Write-Host "Uninstall cancelled. Nothing was removed."
+                    Finish 1
+                }
+                $skipSummary = $true
+                break
+            }
             if ($proc.ExitCode -ne 3) {
                 throw "Removing hooks failed (exit code $($proc.ExitCode)). See $settings\launcher.log"
             }
@@ -77,10 +90,12 @@ try {
                 Start-Sleep -Milliseconds 500
             }
         }
-        $summary = Get-Content $report -Raw | ConvertFrom-Json
-        Remove-Item $report -ErrorAction SilentlyContinue
-        Write-Host "Removed QRes from $(@($summary.steam).Count) Steam game(s) and deleted $(@($summary.shortcuts).Count) game shortcut(s)."
-        if ($summary.playnite) { Write-Host "Removed QRes from Playnite's scripts." }
+        if (-not $skipSummary) {
+            $summary = Get-Content $report -Raw | ConvertFrom-Json
+            Remove-Item $report -ErrorAction SilentlyContinue
+            Write-Host "Removed QRes from $(@($summary.steam).Count) Steam game(s) and deleted $(@($summary.shortcuts).Count) game shortcut(s)."
+            if ($summary.playnite) { Write-Host "Removed QRes from Playnite's scripts." }
+        }
     }
 
     Remove-Item $menu -Recurse -Force -ErrorAction SilentlyContinue

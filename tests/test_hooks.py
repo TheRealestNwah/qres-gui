@@ -83,3 +83,15 @@ def test_remove_hooks_command_reports_and_signals_steam_running(fake_env, monkey
     assert launcher.remove_hooks(str(report)) == 0
     data = json.loads(report.read_text())
     assert data["status"] == "ok" and data["steam"] == ["10", "30"] and len(data["shortcuts"]) == 2
+
+
+def test_a_damaged_steam_file_is_reported_not_fatal(fake_env, monkeypatch, tmp_path):
+    client, _, _ = fake_env
+    monkeypatch.setattr(notify, "notify", lambda *a, **k: pytest.fail(f"unexpected notification: {a}"))
+    monkeypatch.setattr(steam, "find_steam", lambda: client.root)
+    monkeypatch.setattr(SteamClient, "launch_options",
+                        lambda self: (_ for _ in ()).throw(ValueError("VDF: unexpected end of input")))
+    report = tmp_path / "report.json"
+    assert launcher.remove_hooks(str(report)) == launcher.EXIT_COULDNT_REMOVE
+    data = json.loads(report.read_text())
+    assert data["status"] == "error" and "VDF" in data["error"]
