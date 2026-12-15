@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import subprocess
+import threading
 import time
 import winreg
 from xml.sax.saxutils import escape
@@ -40,12 +41,32 @@ $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
 """
 
 
-def notify(title: str, message: str, level: str = "warning", game_id: str | None = None) -> None:
-    """Record a problem and show it as a toast (level: "warning" or "info")."""
+_pending: list[threading.Thread] = []
+
+
+def notify(title: str, message: str, level: str = "warning", game_id: str | None = None,
+           background: bool = False) -> None:
+    """Record a problem and show it as a toast (level: "warning" or "info").
+
+    `background` is for the launcher, which must never be held up: the toast
+    (a PowerShell start, seconds) is shown on its own thread and there is no
+    message box to wait on if it fails - the event record above is the fallback,
+    and QRes GUI shows it as a banner. The process stays alive until it's shown.
+    """
     log.log(logging.INFO if level == "info" else logging.WARNING, "%s: %s", title, message)
     record(title, message, level, game_id)
-    if not toast(title, message):
+    if background:
+        thread = threading.Thread(target=toast, args=(title, message), name="toast")
+        _pending.append(thread)
+        thread.start()
+    elif not toast(title, message):
         _message_box(title, message, level)
+
+
+def wait() -> None:
+    """Block until every background toast has been shown."""
+    while _pending:
+        _pending.pop().join()
 
 
 # --- event record ----------------------------------------------------------

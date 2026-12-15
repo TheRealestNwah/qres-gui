@@ -56,6 +56,11 @@ class LaunchError(RuntimeError):
     pass
 
 
+def _notify(title: str, message: str, **kwargs) -> None:
+    """Tell the user without holding the launch up: no waiting on a toast or a message box."""
+    notify.notify(title, message, background=True, **kwargs)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["guard"] and len(argv) == 4 and argv[3]:
@@ -83,9 +88,9 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         log.exception("launcher failed")
         if argv[:1] == ["run"]:
-            notify.notify(f"Couldn't start {_game_name(argv[1])}", str(exc), game_id=argv[1])
+            _notify(f"Couldn't start {_game_name(argv[1])}", str(exc), game_id=argv[1])
         else:
-            notify.notify("QRes Launcher failed", str(exc))
+            _notify("QRes Launcher failed", str(exc))
         return 1
     # Someone ran the exe by hand, so a plain message box is the right answer.
     notify._message_box("QRes Launcher",
@@ -138,7 +143,7 @@ def run(game_id: str, command: list[str]) -> int:
             switch.apply()  # before joining the job below, so the guard it starts stays out of it
         except Exception as exc:  # a problem switching must never stop the game from starting
             log.exception("couldn't switch for %s", game_id)
-            notify.notify(f"Couldn't switch the resolution for {switch.name}",
+            _notify(f"Couldn't switch the resolution for {switch.name}",
                           f"The game is starting at your current resolution. ({exc})", game_id=game_id)
     with _CloseGameWithUs():
         ended = None
@@ -163,7 +168,7 @@ def _switch_hdr(on: bool | None, game_id: str, *, device: str | None = None) -> 
         hdr.set_enabled(bool(on), device)
     except Exception as exc:
         log.warning("couldn't turn HDR %s: %s", "on" if on else "off", exc)
-        notify.notify(f"Couldn't turn HDR {'on' if on else 'off'}",
+        _notify(f"Couldn't turn HDR {'on' if on else 'off'}",
                       f"{_game_name(game_id)} is starting with HDR as it is. ({exc})", game_id=game_id)
 
 
@@ -175,7 +180,7 @@ def _switch_scaling(value: int | None, game_id: str, *, device: str | None = Non
         scaling.set_mode(int(value), device)
     except Exception as exc:
         log.warning("couldn't set scaling to %s: %s", scaling.describe(value), exc)
-        notify.notify("Couldn't change the scaling mode",
+        _notify("Couldn't change the scaling mode",
                       f"{_game_name(game_id)} is starting with the display's own scaling. ({exc})",
                       game_id=game_id)
 
@@ -188,7 +193,7 @@ def _switch_audio(device_id: str | None, game_id: str) -> None:
         audio.set_default(device_id)
     except Exception as exc:
         log.warning("couldn't set playback device to %s: %s", device_id, exc)
-        notify.notify("Couldn't change the playback device",
+        _notify("Couldn't change the playback device",
                       f"{_game_name(game_id)} is starting with Windows' current audio device. ({exc})",
                       game_id=game_id)
 
@@ -199,7 +204,7 @@ def _put_back(record: dict, cfg: dict) -> putback.Result:
                               temporary=bool(cfg.get("temporary", True)))
     game_id = record.get("game_id") or ""
     if putback.HDR in result.failed:
-        notify.notify(f"Couldn't turn HDR {'on' if record.get('original_hdr') else 'off'}",
+        _notify(f"Couldn't turn HDR {'on' if record.get('original_hdr') else 'off'}",
                       f"Put it back in Settings › System › Display. ({result.failed[putback.HDR]})",
                       game_id=game_id)
     return result
@@ -207,7 +212,7 @@ def _put_back(record: dict, cfg: dict) -> putback.Result:
 
 def _couldnt_switch_back(record: dict, result: putback.Result) -> None:
     mode = display.Mode.from_dict(record["original"])
-    notify.notify(f"Couldn't switch back to {mode}",
+    _notify(f"Couldn't switch back to {mode}",
                   f"Open QRes GUI and click Restore desktop resolution. ({result.failed[putback.RESOLUTION]})",
                   game_id=record.get("game_id"))
 
@@ -255,7 +260,7 @@ class _Switch:
         if self.device and display.find_display(self.device) is None:
             log.warning("the display %s saved for %s isn't connected; not switching",
                         self.device, self.game_id)
-            notify.notify(f"Couldn't switch the display for {self.name}",
+            _notify(f"Couldn't switch the display for {self.name}",
                           "The display this game is set up for isn't connected. It's starting as-is.",
                           game_id=self.game_id)
             return
@@ -358,7 +363,7 @@ class _Switch:
                 # After the resolution: changing the mode can bring back the display's own scaling.
                 _switch_scaling(want_scaling, self.game_id, device=self.device)
         except display.DisplayError as exc:
-            notify.notify(f"Couldn't switch to {target}",
+            _notify(f"Couldn't switch to {target}",
                           f"{self.name} is starting at your current resolution. ({exc})", game_id=self.game_id)
             self._forget_unmade_switch(original, carried_scaling)
         try:
@@ -810,14 +815,14 @@ def guard(pid: int, token: str | None = None) -> int:
     try:
         code = restore()
     except display.DisplayError as exc:
-        notify.notify(f"Couldn't switch back to {mode}",
+        _notify(f"Couldn't switch back to {mode}",
                       f"{cause}. Open QRes GUI and click Restore desktop resolution. ({exc})", game_id=game_id)
         history.finish(data.get("launch"), history.FAILED, ["resolution"])
         return 1
     if code == 0:
         after = f", so QRes switched back to {mode} once the game exited" if waited else \
             f", so QRes switched back to {mode}"
-        notify.notify("Resolution restored", f"{cause}{after}.", level="info", game_id=game_id)
+        _notify("Resolution restored", f"{cause}{after}.", level="info", game_id=game_id)
     return code
 
 
@@ -826,7 +831,7 @@ def restore() -> int:
     data = session.read()
     source = (data or {}).get("original") or cfg.get("desktop_mode")
     if not source:
-        notify.notify("No desktop resolution saved", "Open QRes GUI once so it can record your desktop resolution.")
+        _notify("No desktop resolution saved", "Open QRes GUI once so it can record your desktop resolution.")
         return 1
     record = {**(data or {}), "original": source}
     result = _put_back(record, cfg)
@@ -930,7 +935,7 @@ def adopt(game_id: str, pid: int) -> int:
         switch.apply()
     except Exception as exc:  # like run(): a failed switch is reported, never fatal
         log.exception("couldn't switch for %s", game_id)
-        notify.notify(f"Couldn't switch the resolution for {switch.name}",
+        _notify(f"Couldn't switch the resolution for {switch.name}",
                       f"It's running at your current resolution. ({exc})", game_id=game_id)
         return 1
     ended = None
