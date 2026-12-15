@@ -114,7 +114,7 @@ class Watcher:
 
     def __init__(self, snapshot=None):
         if snapshot is None:
-            from .launcher import _snapshot as snapshot
+            from .procs import snapshot
         self._snapshot = snapshot
         self._seen: set[int] | None = None    # None until the first poll: what was running before isn't news
 
