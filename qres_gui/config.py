@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from copy import deepcopy
 
 from . import engines, paths, profiles
@@ -68,11 +69,22 @@ DEFAULTS: dict = {
 def load() -> dict:
     cfg = deepcopy(DEFAULTS)
     path = paths.config_path()
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return cfg
-    except (OSError, ValueError):
+    data = None
+    for attempt in range(3):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            break
+        except FileNotFoundError:
+            return cfg
+        except ValueError:
+            break
+        except OSError:
+            # Antivirus or the GUI's own save can hold the file for a moment. That
+            # isn't a damaged file, so never move it aside for this.
+            if attempt == 2:
+                raise
+            time.sleep(0.1)
+    if not isinstance(data, dict):
         # Keep the unreadable file around rather than silently overwriting it.
         os.replace(path, path.with_suffix(".corrupt.json"))
         return cfg
