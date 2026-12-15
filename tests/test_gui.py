@@ -1878,3 +1878,27 @@ def test_remove_all_hooks(win, env):
     assert env["steam"].options["10"] == "-novid"
     assert not (env["desktop"] / "Stardew Valley (QRes).lnk").exists()
     assert not any(e.get("enabled") for e in config.load()["games"].values())
+
+
+def test_a_second_copy_asks_the_first_to_show_itself(qapp, monkeypatch):
+    from qres_gui.gui import app as gui_app
+    monkeypatch.setattr(gui_app, "SERVER_NAME", "QResGUI-test-second-copy")
+    assert gui_app.ask_running_copy_to_show() is False   # nothing running yet
+    shown = []
+
+    class Window:
+        def show_from_tray(self):
+            shown.append(1)
+
+    server = gui_app.QLocalServer()
+    server.listen(gui_app.SERVER_NAME)
+    server.newConnection.connect(lambda: (server.nextPendingConnection(), Window().show_from_tray()))
+    try:
+        assert gui_app.ask_running_copy_to_show() is True
+        for _ in range(50):
+            qapp.processEvents()
+            if shown:
+                break
+    finally:
+        server.close()
+    assert shown
