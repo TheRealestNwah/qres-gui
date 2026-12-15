@@ -7,7 +7,7 @@ import time
 import pytest
 
 from helpers import no_guard
-from qres_gui import autostart, config, display, launcher, notify, played, session, watcher
+from qres_gui import autostart, config, display, launcher, notify, played, procs, session, watcher
 
 DESKTOP = display.Mode(3440, 1440, 165)
 
@@ -56,7 +56,7 @@ def test_the_guard_ignores_helpers_and_whole_libraries(tmp_path, monkeypatch, fo
     path = tmp_path / folder / exe
     path.parent.mkdir(parents=True)
     path.write_bytes(b"")
-    monkeypatch.setattr(launcher, "_snapshot", lambda: [(4242, 1, path.name.lower())])
+    monkeypatch.setattr(procs, "snapshot", lambda: [(4242, 1, path.name.lower())])
     monkeypatch.setattr(launcher.psutil, "Process", lambda pid: type("P", (), {"exe": lambda self: str(path)})())
     assert launcher._GameWatch({"install_dir": str(tmp_path / folder)}).running() is running
 

@@ -20,7 +20,6 @@ tracks it, and runs the stop script when it exits.
 from __future__ import annotations
 
 import base64
-import ctypes
 import json
 import logging
 import os
@@ -28,12 +27,12 @@ import subprocess
 import sys
 import threading
 import time
-from ctypes import wintypes
 from logging.handlers import RotatingFileHandler
 
 import psutil
 
-from . import audio, commands, config, display, hdr, history, notify, paths, playnite, putback, scaling, session, watcher
+from . import (audio, commands, config, display, hdr, history, notify, paths, playnite, procs, putback, scaling,
+               session, watcher)
 
 log = logging.getLogger("qres.launcher")
 
@@ -42,7 +41,6 @@ CREATE_NEW_PROCESS_GROUP = 0x00000200
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 CREATE_NO_WINDOW = 0x08000000
 ERROR_ELEVATION_REQUIRED = 740
-SEE_MASK_NOCLOSEPROCESS = 0x00000040
 
 APPEAR_TIMEOUT = 180.0  # how long to wait for a watched process to show up
 EXIT_GRACE = 3.0        # a game gone for this long is closed (covers self-restarts)
@@ -141,7 +139,7 @@ def run(game_id: str, command: list[str]) -> int:
             log.exception("couldn't switch for %s", game_id)
             notify.notify(f"Couldn't switch the resolution for {switch.name}",
                           f"The game is starting at your current resolution. ({exc})", game_id=game_id)
-    with _CloseGameWithUs():
+    with procs.CloseGameWithUs():
         ended = None
         try:
             started = start()
@@ -410,73 +408,6 @@ class _Switch:
                              name=self.name)
 
 
-# --- tying the game to the launcher ----------------------------------------
-
-JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x00000800
-JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
-JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
-
-
-class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
-    _fields_ = [
-        ("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
-        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
-        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
-        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD), ("SchedulingClass", wintypes.DWORD),
-    ]
-
-
-class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
-    _fields_ = [
-        ("BasicLimitInformation", _JOBOBJECT_BASIC_LIMIT_INFORMATION),
-        ("IoInfo", ctypes.c_uint64 * 6),
-        ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
-        ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t),
-    ]
-
-
-class _CloseGameWithUs:
-    """Put the launcher, and so everything it starts, in a job Windows closes if the launcher is killed.
-
-    Steam's Stop button ends the process Steam started - this launcher, not
-    the game - so without this the game would keep running on its own. On
-    any normal way out of the block, including errors, the kill flag is
-    cleared first: only an outside kill closes the game.
-    """
-
-    def __enter__(self):
-        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        k32.CreateJobObjectW.restype = wintypes.HANDLE
-        k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
-        k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
-        k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
-        k32.GetCurrentProcess.restype = wintypes.HANDLE
-        self.k32 = k32
-        self.handle = k32.CreateJobObjectW(None, None)
-        if not self.handle:
-            log.warning("couldn't create a job object; Steam's Stop won't close the game")
-            return self
-        if not (self._set(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK)
-                and k32.AssignProcessToJobObject(self.handle, k32.GetCurrentProcess())):
-            log.warning("couldn't join a job object (%s); Steam's Stop won't close the game",
-                        ctypes.WinError(ctypes.get_last_error()))
-            k32.CloseHandle(self.handle)
-            self.handle = None
-        return self
-
-    def _set(self, flags: int) -> bool:
-        info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
-        info.BasicLimitInformation.LimitFlags = flags
-        return bool(self.k32.SetInformationJobObject(
-            self.handle, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(info), ctypes.sizeof(info)))
-
-    def __exit__(self, *exc) -> None:
-        if self.handle:
-            self._set(JOB_OBJECT_LIMIT_BREAKAWAY_OK)  # leave anything still running alone
-            self.k32.CloseHandle(self.handle)
-            self.handle = None
-
-
 # --- starting the game -----------------------------------------------------
 
 def _start_command(command: list[str], extra: str = "") -> subprocess.Popen | int:
@@ -496,7 +427,7 @@ def _start_command(command: list[str], extra: str = "") -> subprocess.Popen | in
             raise
     log.info("%s needs administrator rights; starting it through ShellExecute", command[0])
     args = " ".join(part for part in (subprocess.list2cmdline(command[1:]), extra) if part)
-    return _shell_execute(command[0], args, os.getcwd())
+    return procs.shell_execute(command[0], args, os.getcwd())
 
 
 def _start_target(launch: dict, args: str | None = None) -> subprocess.Popen | int | None:
@@ -522,76 +453,11 @@ def _start_target(launch: dict, args: str | None = None) -> subprocess.Popen | i
         except OSError as exc:
             if getattr(exc, "winerror", None) != ERROR_ELEVATION_REQUIRED:
                 raise
-        return _shell_execute(path, args, cwd)
+        return procs.shell_execute(path, args, cwd)
     raise LaunchError(f"Unknown launch type {kind!r}")
 
 
-class _SHELLEXECUTEINFOW(ctypes.Structure):
-    _fields_ = [
-        ("cbSize", wintypes.DWORD), ("fMask", ctypes.c_ulong), ("hwnd", wintypes.HWND),
-        ("lpVerb", wintypes.LPCWSTR), ("lpFile", wintypes.LPCWSTR), ("lpParameters", wintypes.LPCWSTR),
-        ("lpDirectory", wintypes.LPCWSTR), ("nShow", ctypes.c_int), ("hInstApp", wintypes.HINSTANCE),
-        ("lpIDList", ctypes.c_void_p), ("lpClass", wintypes.LPCWSTR), ("hkeyClass", wintypes.HKEY),
-        ("dwHotKey", wintypes.DWORD), ("hIconOrMonitor", wintypes.HANDLE), ("hProcess", wintypes.HANDLE),
-    ]
-
-
-def _shell_execute(file: str, params: str, cwd: str) -> int:
-    """Start a program that needs elevation (Windows shows the UAC prompt); returns its pid."""
-    info = _SHELLEXECUTEINFOW()
-    info.cbSize = ctypes.sizeof(info)
-    info.fMask = SEE_MASK_NOCLOSEPROCESS
-    info.lpFile, info.lpParameters, info.lpDirectory, info.nShow = file, params, cwd, 1
-    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    if not shell32.ShellExecuteExW(ctypes.byref(info)):
-        raise ctypes.WinError(ctypes.get_last_error())
-    kernel32.GetProcessId.argtypes = [wintypes.HANDLE]
-    pid = kernel32.GetProcessId(info.hProcess)
-    kernel32.CloseHandle(info.hProcess)
-    return pid
-
-
 # --- waiting for the game to exit ------------------------------------------
-
-TH32CS_SNAPPROCESS = 0x00000002
-
-
-class _PROCESSENTRY32W(ctypes.Structure):
-    _fields_ = [
-        ("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
-        ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
-        ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
-        ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260),
-    ]
-
-
-_k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-_k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-_k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
-_k32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
-_k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
-_k32.CloseHandle.argtypes = [wintypes.HANDLE]
-_INVALID_HANDLE = ctypes.c_void_p(-1).value
-
-
-def _snapshot() -> list[tuple[int, int, str]]:
-    """(pid, parent pid, lower-case exe name) for every process, in one cheap call."""
-    snap = _k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
-    if not snap or snap == _INVALID_HANDLE:
-        return []
-    try:
-        entry = _PROCESSENTRY32W()
-        entry.dwSize = ctypes.sizeof(entry)
-        out = []
-        ok = _k32.Process32FirstW(snap, ctypes.byref(entry))
-        while ok:
-            out.append((entry.th32ProcessID, entry.th32ParentProcessID, entry.szExeFile.lower()))
-            ok = _k32.Process32NextW(snap, ctypes.byref(entry))
-        return out
-    finally:
-        _k32.CloseHandle(snap)
-
 
 def _create_time(pid: int) -> float | None:
     try:
@@ -635,7 +501,7 @@ def _wait(started: subprocess.Popen | int | None, watch: set[str], grace: float 
     gone_since: float | None = None
     while True:
         now = time.monotonic()
-        table = _snapshot()
+        table = procs.snapshot()
         present = {pid for pid, _, _ in table}
         # Repeat so a child and grandchild that both appeared since the last poll are caught together.
         added = True
@@ -751,7 +617,7 @@ class _GameWatch:
         self.folder_exes = watcher.game_exes(folder) if self.folder else set()
 
     def running(self) -> bool:
-        for pid, _, name in _snapshot():
+        for pid, _, name in procs.snapshot():
             if name in self.watch:
                 return True
             if name in self.folder_exes:

@@ -10,7 +10,7 @@ import time
 import psutil
 import pytest
 
-from qres_gui import config, display, launcher, notify, session
+from qres_gui import config, display, launcher, notify, procs, session
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -46,7 +46,7 @@ def _child(tmp_path, body: str) -> tuple[subprocess.Popen, int, int]:
     script.write_text(textwrap.dedent(f"""
         import os, subprocess, sys
         sys.path.insert(0, {ROOT!r})
-        from qres_gui import launcher
+        from qres_gui import launcher, procs
         open({str(me)!r}, "w").write(str(os.getpid()))
         GAME = [sys.executable, "-c", "import os, time; open('{game.as_posix()}', 'w').write(str(os.getpid())); time.sleep(60)"]
     """) + textwrap.dedent(body))
@@ -76,7 +76,7 @@ def test_killing_the_launcher_closes_the_game(tmp_path):
 
 def test_normal_exit_leaves_the_rest_running(tmp_path):
     proc, _, game_pid = _child(tmp_path, """
-        with launcher._CloseGameWithUs():
+        with procs.CloseGameWithUs():
             subprocess.Popen(GAME)
     """)
     try:
