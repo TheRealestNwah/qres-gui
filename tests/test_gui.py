@@ -119,6 +119,10 @@ def env(tmp_path, monkeypatch, qapp):
         Game(id="legendary:Quail", name="Hogwarts Legacy", store="legendary", install_dir=str(tmp_path / "hl")),
         Game(id="playnite:abc", name="PUBG", store="playnite", install_dir=str(tmp_path / "pubg")),
     ]
+    # No real GitHub request from a window's background check: its thread could outlive the window
+    # and emit into it once the test has deleted it, which crashes Qt.
+    monkeypatch.setattr(updates, "fetch_releases",
+                        lambda timeout=10: (_ for _ in ()).throw(OSError("no network in tests")))
     monkeypatch.setattr(main_window, "detect_all", lambda client: (list(games), []))
     fake_steam = FakeSteam()
     monkeypatch.setattr(main_window, "SteamClient", lambda: fake_steam)
