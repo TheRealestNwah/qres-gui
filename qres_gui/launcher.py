@@ -42,6 +42,8 @@ CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 CREATE_NO_WINDOW = 0x08000000
 ERROR_ELEVATION_REQUIRED = 740
 
+# shortcut: a watched game that takes longer than this to show up (a first start that builds shaders or
+# patches) is taken for gone and the desktop is put back mid-load; raise it, or make it a setting, if that happens.
 APPEAR_TIMEOUT = 180.0  # how long to wait for a watched process to show up
 EXIT_GRACE = 3.0        # a game gone for this long is closed (covers self-restarts)
 EXIT_STEAM_RUNNING = 3     # remove-hooks: Steam must be closed first
@@ -143,7 +145,7 @@ def run(game_id: str, command: list[str]) -> int:
         except Exception as exc:  # a problem switching must never stop the game from starting
             log.exception("couldn't switch for %s", game_id)
             _notify(f"Couldn't switch the resolution for {switch.name}",
-                          f"The game is starting at your current resolution. ({exc})", game_id=game_id)
+                    f"The game is starting at your current resolution. ({exc})", game_id=game_id)
     with procs.CloseGameWithUs():
         ended = None
         try:
@@ -156,45 +158,17 @@ def run(game_id: str, command: list[str]) -> int:
             history.finish(launch, outcome, problems, end=ended)
 
 
-def _switch_hdr(on: bool | None, game_id: str, *, device: str | None = None) -> None:
-    """Turn HDR on or off for a starting game, if asked to (None means leave it alone).
+def _best_effort(action, what: str, kept: str, game_id: str) -> None:
+    """Run one of the extras of a switch (HDR, scaling, playback device); never raises.
 
-    Never raises. HDR is an extra, not the job: it must not stop a game from starting.
+    These are extras, not the job: when one fails the game still starts, and the
+    user is told what it started with instead (`kept`).
     """
-    if on is None:
-        return
     try:
-        hdr.set_enabled(bool(on), device)
+        action()
     except Exception as exc:
-        log.warning("couldn't turn HDR %s: %s", "on" if on else "off", exc)
-        _notify(f"Couldn't turn HDR {'on' if on else 'off'}",
-                      f"{_game_name(game_id)} is starting with HDR as it is. ({exc})", game_id=game_id)
-
-
-def _switch_scaling(value: int | None, game_id: str, *, device: str | None = None) -> None:
-    """Set the display's scaling mode for a starting game, if asked to. Never raises."""
-    if value is None:
-        return
-    try:
-        scaling.set_mode(int(value), device)
-    except Exception as exc:
-        log.warning("couldn't set scaling to %s: %s", scaling.describe(value), exc)
-        _notify("Couldn't change the scaling mode",
-                      f"{_game_name(game_id)} is starting with the display's own scaling. ({exc})",
-                      game_id=game_id)
-
-
-def _switch_audio(device_id: str | None, game_id: str) -> None:
-    """Set the default playback device for a starting game, if asked to. Never raises."""
-    if not device_id:
-        return
-    try:
-        audio.set_default(device_id)
-    except Exception as exc:
-        log.warning("couldn't set playback device to %s: %s", device_id, exc)
-        _notify("Couldn't change the playback device",
-                      f"{_game_name(game_id)} is starting with Windows' current audio device. ({exc})",
-                      game_id=game_id)
+        log.warning("couldn't %s: %s", what, exc)
+        _notify(f"Couldn't {what}", f"{_game_name(game_id)} {kept} ({exc})", game_id=game_id)
 
 
 def _put_back(record: dict, cfg: dict) -> putback.Result:
@@ -204,16 +178,16 @@ def _put_back(record: dict, cfg: dict) -> putback.Result:
     game_id = record.get("game_id") or ""
     if putback.HDR in result.failed:
         _notify(f"Couldn't turn HDR {'on' if record.get('original_hdr') else 'off'}",
-                      f"Put it back in Settings › System › Display. ({result.failed[putback.HDR]})",
-                      game_id=game_id)
+                f"Put it back in Settings › System › Display. ({result.failed[putback.HDR]})",
+                game_id=game_id)
     return result
 
 
 def _couldnt_switch_back(record: dict, result: putback.Result) -> None:
     mode = display.Mode.from_dict(record["original"])
     _notify(f"Couldn't switch back to {mode}",
-                  f"Open QRes GUI and click Restore desktop resolution. ({result.failed[putback.RESOLUTION]})",
-                  game_id=record.get("game_id"))
+            f"Open QRes GUI and click Restore desktop resolution. ({result.failed[putback.RESOLUTION]})",
+            game_id=record.get("game_id"))
 
 
 class _Switch:
@@ -266,8 +240,8 @@ class _Switch:
             log.warning("the display %s saved for %s isn't connected; not switching",
                         self.device, self.game_id)
             _notify(f"Couldn't switch the display for {self.name}",
-                          "The display this game is set up for isn't connected. It's starting as-is.",
-                          game_id=self.game_id)
+                    "The display this game is set up for isn't connected. It's starting as-is.",
+                    game_id=self.game_id)
             return
         # A stale record means an earlier launch never switched back, so its
         # "original" is the real desktop mode rather than whatever is set right
@@ -360,20 +334,24 @@ class _Switch:
             # HDR first: switching it makes the display re-sync, which would
             # otherwise land on top of the resolution change.
             if change_hdr:
-                _switch_hdr(want, self.game_id, device=self.device)
+                _best_effort(lambda: hdr.set_enabled(bool(want), self.device),
+                             f"turn HDR {'on' if want else 'off'}", "is starting with HDR as it is.", self.game_id)
             if self.original is not None:
                 how = display.set_mode(target, self.qres, self.temporary, self.device)
                 log.info("switched %s -> %s on %s (%s)", original, target,
                          self.device or "the primary display", how)
                 # After the resolution: changing the mode can bring back the display's own scaling.
-                _switch_scaling(want_scaling, self.game_id, device=self.device)
+                if want_scaling is not None:
+                    _best_effort(lambda: scaling.set_mode(int(want_scaling), self.device),
+                                 "change the scaling mode", "is starting with the display's own scaling.", self.game_id)
         except display.DisplayError as exc:
             _notify(f"Couldn't switch to {target}",
-                          f"{self.name} is starting at your current resolution. ({exc})", game_id=self.game_id)
+                    f"{self.name} is starting at your current resolution. ({exc})", game_id=self.game_id)
             self._forget_unmade_switch(original, carried_scaling)
         try:
             if change_audio:   # not part of the display: a refused mode doesn't stop it
-                _switch_audio(want_audio, self.game_id)
+                _best_effort(lambda: audio.set_default(want_audio), "change the playback device",
+                             "is starting with Windows' current audio device.", self.game_id)
             time.sleep(float(self.cfg.get("switch_delay", 1.0)))
         finally:
             guard_starting.join(30)
@@ -687,7 +665,7 @@ def guard(pid: int, token: str | None = None) -> int:
         code = restore()
     except display.DisplayError as exc:
         _notify(f"Couldn't switch back to {mode}",
-                      f"{cause}. Open QRes GUI and click Restore desktop resolution. ({exc})", game_id=game_id)
+                f"{cause}. Open QRes GUI and click Restore desktop resolution. ({exc})", game_id=game_id)
         history.finish(data.get("launch"), history.FAILED, ["resolution"])
         return 1
     if code == 0:
@@ -807,7 +785,7 @@ def adopt(game_id: str, pid: int) -> int:
     except Exception as exc:  # like run(): a failed switch is reported, never fatal
         log.exception("couldn't switch for %s", game_id)
         _notify(f"Couldn't switch the resolution for {switch.name}",
-                      f"It's running at your current resolution. ({exc})", game_id=game_id)
+                f"It's running at your current resolution. ({exc})", game_id=game_id)
         return 1
     ended = None
     try:
