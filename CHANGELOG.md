@@ -19,6 +19,8 @@ it has been proven on real hardware.
   the game's resolution (#88).
 - Uninstalling no longer stops dead when a Steam or Playnite file is damaged;
   it explains and asks whether to carry on (#89).
+- **Restore desktop resolution** no longer freezes the window while a slow
+  display or QRes catches up.
 
 ## 1.11.1 — 2026-12-13
 
