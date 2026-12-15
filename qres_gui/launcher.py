@@ -477,6 +477,27 @@ def _create_time(pid: int) -> float | None:
         return None
 
 
+class _GoneFor:
+    """Says when a game has been gone long enough to count as closed.
+
+    Poll `over` with whether it's running; a game that comes back (a launcher
+    restarting it) within `grace` seconds starts the count again.
+    """
+
+    def __init__(self, grace: float):
+        self.grace = grace
+        self.since: float | None = None
+
+    def over(self, running: bool, now: float) -> bool:
+        if running:
+            self.since = None
+        elif self.since is None:
+            self.since = now
+        elif now - self.since >= self.grace:
+            return True
+        return False
+
+
 def _wait(started: subprocess.Popen | int | None, watch: set[str], grace: float | None = None) -> int:
     """Block until the game is gone (for `grace` seconds; default EXIT_GRACE).
 
@@ -509,7 +530,7 @@ def _wait(started: subprocess.Popen | int | None, watch: set[str], grace: float 
         born.setdefault(root, 0.0)  # even if it already quit, adopt whatever it started
     t0 = time.monotonic()
     seen_watched = False
-    gone_since: float | None = None
+    gone = _GoneFor(grace)
     while True:
         now = time.monotonic()
         table = procs.snapshot()
@@ -539,11 +560,7 @@ def _wait(started: subprocess.Popen | int | None, watch: set[str], grace: float 
         else:
             running = bool(tracked) or (bool(watch) and now - t0 < APPEAR_TIMEOUT)
 
-        if running:
-            gone_since = None
-        elif gone_since is None:
-            gone_since = now
-        elif now - gone_since >= grace:
+        if gone.over(running, now):
             break
         # Poll fast while launchers are likely to be handing off, then back off.
         elapsed = now - t0
@@ -812,14 +829,8 @@ def adopt(game_id: str, pid: int) -> int:
     ended = None
     try:
         grace = 0.0 if entry.get("quick_restore") else EXIT_GRACE
-        gone_since: float | None = None
-        while True:
-            if game.running():
-                gone_since = None
-            elif gone_since is None:
-                gone_since = time.monotonic()
-            elif time.monotonic() - gone_since >= grace:
-                break
+        gone = _GoneFor(grace)
+        while not gone.over(game.running(), time.monotonic()):
             time.sleep(ADOPT_POLL)
         log.info("%s exited", game_id)
         ended = time.time()

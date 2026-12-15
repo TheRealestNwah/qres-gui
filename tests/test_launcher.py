@@ -210,3 +210,26 @@ def test_config_file_is_json(tmp_path):
     cfg = config.load()
     config.save(cfg)
     assert json.loads((tmp_path / "QResGUI" / "config.json").read_text())["temporary"] is True
+
+
+def test_gone_for_counts_from_the_first_poll_without_the_game():
+    gone = launcher._GoneFor(3.0)
+    assert not gone.over(True, 0)
+    assert not gone.over(False, 1)       # the count starts here
+    assert not gone.over(False, 3.9)
+    assert gone.over(False, 4.0)
+
+
+def test_a_game_that_comes_back_in_time_starts_the_count_again():
+    gone = launcher._GoneFor(3.0)
+    assert not gone.over(False, 0)
+    assert not gone.over(True, 2)        # restarted by its launcher
+    assert not gone.over(False, 3)
+    assert not gone.over(False, 5.9)
+    assert gone.over(False, 6.0)
+
+
+def test_no_grace_still_waits_for_a_second_poll():
+    gone = launcher._GoneFor(0.0)
+    assert not gone.over(False, 0)
+    assert gone.over(False, 0.05)
