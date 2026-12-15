@@ -8,8 +8,10 @@ to. The token tells one switch from the next when the owner stays the same.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import time
 import uuid
 
 import psutil
@@ -77,3 +79,37 @@ def clear(pid: int | None = None, token: str | None = None) -> None:
                 (token is not None and data.get("token") != token):
             return
     paths.session_path().unlink(missing_ok=True)
+
+
+CLAIM_WAIT = 30.0    # how long a launch waits for another one to finish deciding
+CLAIM_STALE = 90.0   # a claim this old belongs to a process that died
+
+
+@contextlib.contextmanager
+def claim():
+    """Hold the right to read and write the record, so launches take turns.
+
+    Never blocks a game for good: after CLAIM_WAIT seconds it carries on anyway,
+    and a claim left by a crashed process is broken once it's CLAIM_STALE old.
+    """
+    lock = paths.session_path().with_suffix(".lock")
+    deadline, held = time.monotonic() + CLAIM_WAIT, False
+    while not held:
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            held = True
+        except FileExistsError:
+            try:
+                if time.time() - lock.stat().st_mtime > CLAIM_STALE:
+                    lock.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                continue   # it went away between the two calls
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        if held:
+            lock.unlink(missing_ok=True)

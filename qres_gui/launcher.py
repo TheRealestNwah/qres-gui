@@ -245,6 +245,12 @@ class _Switch:
         self.after: list[str] = []                  # commands to run once the switch is undone
 
     def apply(self) -> None:
+        # One launch at a time decides whether the display is switched already:
+        # two at once would each record the other's game mode as the desktop's.
+        with session.claim():
+            self._apply()
+
+    def _apply(self) -> None:
         active = session.read()
         if active and session.owner_alive(active):
             # Playnite runs its stop script per game; if one never came, the next
@@ -748,9 +754,7 @@ class _GameWatch:
 
     def __init__(self, data: dict):
         folder = str(data.get("install_dir") or "")
-        # A game in a shallow folder (D:\\MyGame) still counts; a whole library never does.
-        usable = os.path.isdir(folder) and not watcher.broad_folder(folder)
-        self.folder = os.path.normcase(os.path.normpath(folder)) if usable else ""
+        self.folder = os.path.normcase(os.path.normpath(folder)) if watcher.usable_folder(folder) else ""
         self.watch = {str(w).lower() for w in data.get("watch") or [] if w}
         self.folder_exes = watcher.game_exes(folder) if self.folder else set()
 

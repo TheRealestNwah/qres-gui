@@ -249,3 +249,11 @@ def test_the_watcher_sees_a_real_game_process_start(tmp_path):
         assert w.poll(targets) == [("xbox:quarry", proc.pid)]
     finally:
         proc.kill()
+
+
+def test_a_game_in_a_shallow_folder_counts(monkeypatch):
+    """The launcher's guard and QRes GUI's watcher must agree: D:\\MyGame is a game's folder."""
+    monkeypatch.setattr(watcher.os.path, "isdir", lambda p: True)
+    assert watcher.usable_folder(r"D:\MyGame")
+    assert not watcher.usable_folder("D:\\")
+    assert not watcher.usable_folder(r"D:\Games")

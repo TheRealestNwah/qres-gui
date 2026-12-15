@@ -57,12 +57,12 @@ def broad_folder(folder: str) -> bool:
 
 
 def usable_folder(folder: str) -> bool:
-    """A folder specific enough to say "this is the game" for any process that starts in it."""
-    if not folder or not os.path.isdir(folder):
-        return False
-    norm = os.path.normcase(os.path.normpath(folder)).rstrip("\\/")
-    depth = len([p for p in re.split(r"[\\/]", os.path.splitdrive(norm)[1]) if p])
-    return depth >= 2 and not broad_folder(norm)
+    """A folder specific enough to say "this is the game" for any process that starts in it.
+
+    A game in a shallow folder (D:\\MyGame) counts; a drive or a whole library never does.
+    The launcher's guard asks this too, so both recognise the same games.
+    """
+    return bool(folder) and os.path.isdir(folder) and not broad_folder(folder)
 
 
 def game_exes(folder: str) -> set[str]:
