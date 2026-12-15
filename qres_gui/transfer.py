@@ -71,9 +71,9 @@ class Summary:
     displays_dropped: list[str] = field(default_factory=list)   # profile names
     manual_games: list[str] = field(default_factory=list)       # names whose paths need checking
     hotkeys_dropped: list[str] = field(default_factory=list)    # presets whose shortcut was taken
-    # Commands the file would add or change, as "Game (before): command". A
+    # Commands the file would add or change (or a hand-added game's program to start), as "Game (before): command". A
     # profile file can come from anyone, and these run on this PC when a game
-    # switches, so the preview shows every one of them, word for word.
+    # switches or starts, so the preview shows every one of them, word for word.
     commands: list[str] = field(default_factory=list)
     # Only a restore removes anything.
     games_removed: list[str] = field(default_factory=list)      # profiles set up since the backup
@@ -101,7 +101,7 @@ class Summary:
         out = []
         if self.commands:
             out.append(f"This file sets {len(self.commands)} command(s) that will run on this PC when games "
-                       "switch. Only apply it if you trust where it came from:\n    "
+                       "switch or start. Only apply it if you trust where it came from:\n    "
                        + "\n    ".join(self.commands))
         if self.games_added or self.games_updated:
             out.append(f"{self.games_added} game profile(s) added, {self.games_updated} updated.")
@@ -245,9 +245,28 @@ def _clean_game(saved: dict) -> dict | None:
     if not isinstance(saved, dict):
         return None
     entry = profiles.drop_invalid({key: saved[key] for key in PORTABLE_GAME if key in saved})
-    if saved.get("store") == "manual" and isinstance(saved.get("launch"), dict):
+    if saved.get("store") == "manual" and _usable_launch(saved.get("launch")):
         entry["launch"] = saved["launch"]
     return entry
+
+
+def _usable_launch(launch) -> bool:
+    """A launch block the launcher can run: a program path or a URI, as text."""
+    if not isinstance(launch, dict):
+        return False
+    key = {"exe": "path", "uri": "uri"}.get(launch.get("type"))
+    return bool(key) and isinstance(launch.get(key), str) and bool(launch[key].strip())
+
+
+def _launch_text(launch) -> str:
+    return (launch.get("path") or launch.get("uri") or "").strip() if isinstance(launch, dict) else ""
+
+
+def _note_launch(summary: Summary, label: str, old, new) -> None:
+    """Add the program or URI a hand-added game would start, if it's new, to the preview."""
+    target = _launch_text(new)
+    if target and target != _launch_text(old):
+        summary.commands.append(f"{label} (starts): {target}")
 
 
 def merge(cfg: dict, data: dict, *, games: bool = True, presets: bool = True,
@@ -274,6 +293,7 @@ def merge(cfg: dict, data: dict, *, games: bool = True, presets: bool = True,
             entry["display"] = _resolve_display(saved.get("display"), summary, label)
             existing = cfg["games"].get(game_id)
             _note_commands(summary, label, (existing or {}).get("commands"), entry.get("commands"))
+            _note_launch(summary, label, (existing or {}).get("launch"), entry.get("launch"))
             if existing:
                 keep = {key: existing[key] for key in ("launch", "install_dir") if key in existing}
                 if existing.get("store") == "manual" and "launch" in entry:
@@ -401,6 +421,8 @@ def _restore_games(cfg: dict, data: dict, summary: Summary) -> None:
         existing = games.get(game_id)
         _note_commands(summary, label, existing.get("commands") if isinstance(existing, dict) else None,
                        entry.get("commands"))
+        _note_launch(summary, label, existing.get("launch") if isinstance(existing, dict) else None,
+                     entry.get("launch"))
         if not isinstance(existing, dict):
             entry = games[game_id] = profiles.complete_game(entry, cfg.get("default_target"))
             if entry.get("store") == "manual":
