@@ -80,6 +80,13 @@ jobs:
           $env:QT_QPA_PLATFORM = "offscreen"
           $gui = Start-Process "$dest\QResGUI.exe" -PassThru
           Start-Sleep 8
+          # A crashed build sits in its error dialog, so "still running" proves nothing.
+          # A second copy exits only if the first one really started.
+          $second = Start-Process "$dest\QResGUI.exe" -PassThru
+          if (-not $second.WaitForExit(30000) -or $second.ExitCode -ne 0) {
+            Stop-Process -Id $gui.Id, $second.Id -Force -ErrorAction SilentlyContinue
+            throw "The installed QRes GUI didn't start"
+          }
           $again = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-" -Wait -PassThru
           Stop-Process -Id $gui.Id -Force -ErrorAction SilentlyContinue
           if ($again.ExitCode -ne 2) { throw "setup while QRes GUI runs exited with $($again.ExitCode), not 2" }

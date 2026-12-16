@@ -1,48 +1,61 @@
 from __future__ import annotations
 
 import ctypes
-import getpass
 import sys
+from ctypes import wintypes
 
-from PySide6.QtNetwork import QLocalServer, QLocalSocket
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from . import theme
 from .main_window import MainWindow
 
 
-SERVER_NAME = f"QResGUI-{getpass.getuser()}"
+# A named Windows event, one per signed-in session. Not QLocalServer: that lives in
+# QtNetwork, which the built app leaves out (see QResGUI.spec).
+EVENT_NAME = "Local\\QResGUI-show"
+ERROR_ALREADY_EXISTS = 183
+ASFW_ANY = -1
+
+_k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_k32.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+_k32.CreateEventW.restype = wintypes.HANDLE
+_k32.SetEvent.argtypes = [wintypes.HANDLE]
+_k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+_k32.CloseHandle.argtypes = [wintypes.HANDLE]
 
 
-def ask_running_copy_to_show() -> bool:
-    """Whether another QRes GUI is already running; if so, it has been asked to show its window.
+def claim_or_ask_to_show() -> int | None:
+    """The event this copy now owns, or None if another QRes GUI is running and has been asked to show.
 
     Two copies would each keep the whole config in memory and overwrite the
     other's changes when they save.
     """
-    socket = QLocalSocket()
-    socket.connectToServer(SERVER_NAME)
-    if not socket.waitForConnected(500):
-        return False
-    socket.write(b"show")
-    socket.waitForBytesWritten(500)
-    socket.disconnectFromServer()
-    return True
+    handle = _k32.CreateEventW(None, False, False, EVENT_NAME)
+    if ctypes.get_last_error() != ERROR_ALREADY_EXISTS:
+        return handle
+    ctypes.windll.user32.AllowSetForegroundWindow(ASFW_ANY)  # or its window only flashes in the taskbar
+    _k32.SetEvent(handle)
+    _k32.CloseHandle(handle)
+    return None
 
 
-def listen_for_second_copy(window: MainWindow) -> QLocalServer:
-    server = QLocalServer(window)
-    QLocalServer.removeServer(SERVER_NAME)  # a crashed copy can leave its name behind
-    server.listen(SERVER_NAME)
-    server.newConnection.connect(lambda: (server.nextPendingConnection(), window.show_from_tray()))
-    return server
+def listen_for_second_copy(window: MainWindow, event: int) -> QTimer:
+    def check() -> None:
+        if _k32.WaitForSingleObject(event, 0) == 0:
+            window.show_from_tray()
+
+    timer = QTimer(window, interval=300, timeout=check)
+    timer.start()
+    return timer
 
 
 def main() -> int:
     # Own taskbar identity, so Windows shows our icon rather than Python's.
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("QResGUI")
     app = QApplication(sys.argv)
-    if ask_running_copy_to_show():
+    event = claim_or_ask_to_show()
+    if event is None:
         return 0
     app.setApplicationName("QRes GUI")
     app.setWindowIcon(theme.app_icon())
@@ -50,7 +63,7 @@ def main() -> int:
     app.setQuitOnLastWindowClosed(False)
     theme.apply(app)
     window = MainWindow()
-    listen_for_second_copy(window)
+    listen_for_second_copy(window, event)
     # Started with Windows: straight to the tray, if there is one to open it from.
     if "--tray" in sys.argv[1:] and window.tray is not None:
         window.started_in_tray = True
