@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -10,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
 
 import pytest
-from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from qres_gui import (__version__, audio, autostart, config, diagnostics, display, engines, hdr, history, notify, paths,
@@ -1887,26 +1888,35 @@ def test_remove_all_hooks(win, env):
 
 def test_a_second_copy_asks_the_first_to_show_itself(qapp, monkeypatch):
     from qres_gui.gui import app as gui_app
-    monkeypatch.setattr(gui_app, "SERVER_NAME", "QResGUI-test-second-copy")
-    assert gui_app.ask_running_copy_to_show() is False   # nothing running yet
+    monkeypatch.setattr(gui_app, "EVENT_NAME", "Local\\QResGUI-test-second-copy")
     shown = []
 
-    class Window:
+    class Window(QObject):
         def show_from_tray(self):
             shown.append(1)
 
-    server = gui_app.QLocalServer()
-    server.listen(gui_app.SERVER_NAME)
-    server.newConnection.connect(lambda: (server.nextPendingConnection(), Window().show_from_tray()))
+    event = gui_app.claim_or_ask_to_show()
+    assert event                                        # nothing running yet
+    window = Window()
+    timer = gui_app.listen_for_second_copy(window, event)
     try:
-        assert gui_app.ask_running_copy_to_show() is True
-        for _ in range(50):
+        assert gui_app.claim_or_ask_to_show() is None
+        deadline = time.monotonic() + 5
+        while not shown and time.monotonic() < deadline:
             qapp.processEvents()
-            if shown:
-                break
     finally:
-        server.close()
-    assert shown
+        timer.stop()
+        gui_app._k32.CloseHandle(event)
+    assert shown == [1]
+
+
+def test_the_gui_only_imports_qt_modules_the_build_ships():
+    """QResGUI.spec drops the rest of Qt, so importing one only fails in the built app."""
+    root = Path(__file__).resolve().parent.parent
+    used = set()
+    for source in [root / "QResGUI.pyw", *(root / "qres_gui").rglob("*.py")]:
+        used.update(re.findall(r"PySide6\.(Qt\w+)", source.read_text(encoding="utf-8")))
+    assert used <= {"QtCore", "QtGui", "QtWidgets"}
 
 
 def test_putting_back_runs_off_the_ui_thread_and_still_returns_its_result(win, monkeypatch):

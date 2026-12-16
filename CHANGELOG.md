@@ -4,6 +4,12 @@ All notable changes to QRes GUI. Versions before 1.0 were marked as
 pre-releases on GitHub, as is any later version that ships for testing before
 it has been proven on real hardware.
 
+## Unreleased
+
+### Fixed
+- QRes GUI 1.11.2 didn't start: it stopped with "No module named
+  'PySide6.QtNetwork'" (#103).
+
 ## 1.11.2 — 2026-12-15
 
 ### Fixed
