@@ -4,7 +4,7 @@ All notable changes to QRes GUI. Versions before 1.0 were marked as
 pre-releases on GitHub, as is any later version that ships for testing before
 it has been proven on real hardware.
 
-## Unreleased
+## 1.11.3 — 2026-12-16
 
 ### Fixed
 - QRes GUI 1.11.2 didn't start: it stopped with "No module named
